@@ -57,12 +57,15 @@ jobs:
           path: dist/*.zip
 
       - name: Auto-Publish Windows Release to MS Dashboard
-        if: ${{ secrets.CI_PUBLISH_TOKEN != '' }}
         shell: pwsh
         env:
           API_BASE_URL: ${{ secrets.API_BASE_URL }}
           CI_PUBLISH_TOKEN: ${{ secrets.CI_PUBLISH_TOKEN }}
         run: |
+          if (-not $env:CI_PUBLISH_TOKEN) {
+            Write-Host "CI_PUBLISH_TOKEN secret not set; skipping MS Dashboard publish."
+            exit 0
+          }
           $apiBase = if ($env:API_BASE_URL) { $env:API_BASE_URL.TrimEnd('/') } else { 'https://m2s.space/api' }
           $notes = "Hik TPP Monitor Windows x64 v$env:APP_VERSION (Build $env:APP_BUILD) — Built via GitHub Actions"
           $zipFile = "dist\$env:WIN_ZIP"
@@ -77,24 +80,29 @@ jobs:
             -F "file=@$zipFile"
 
       - name: Upload Windows Build & latest.json to DigitalOcean Spaces
-        if: ${{ secrets.DO_SPACES_KEY != '' && secrets.DO_SPACES_SECRET != '' && secrets.DO_SPACES_BUCKET != '' }}
         shell: pwsh
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.DO_SPACES_KEY }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.DO_SPACES_SECRET }}
           DO_BUCKET: ${{ secrets.DO_SPACES_BUCKET }}
-          DO_REGION: ${{ secrets.DO_SPACES_REGION || 'sgp1' }}
-          DO_PREFIX: ${{ secrets.DO_SPACES_PREFIX || 'hik-tpp-monitor' }}
+          DO_REGION: ${{ secrets.DO_SPACES_REGION }}
+          DO_PREFIX: ${{ secrets.DO_SPACES_PREFIX }}
         run: |
-          $endpoint = "https://$env:DO_REGION.digitaloceanspaces.com"
-          $publicBase = "https://$env:DO_BUCKET.$env:DO_REGION.digitaloceanspaces.com/$env:DO_PREFIX"
-          aws s3 cp "dist\$env:WIN_ZIP" "s3://$env:DO_BUCKET/$env:DO_PREFIX/$env:WIN_ZIP" --endpoint-url $endpoint --acl public-read
-          aws s3 cp "dist\$env:WIN_ZIP" "s3://$env:DO_BUCKET/$env:DO_PREFIX/hik-tpp-monitor-windows-x64-latest.zip" --endpoint-url $endpoint --acl public-read
+          if (-not $env:AWS_ACCESS_KEY_ID -or -not $env:AWS_SECRET_ACCESS_KEY -or -not $env:DO_BUCKET) {
+            Write-Host "DigitalOcean Spaces secrets not set; skipping Spaces upload."
+            exit 0
+          }
+          $region = if ($env:DO_REGION) { $env:DO_REGION } else { 'sgp1' }
+          $prefix = if ($env:DO_PREFIX) { $env:DO_PREFIX.Trim('/') } else { 'hik-tpp-monitor' }
+          $endpoint = "https://$region.digitaloceanspaces.com"
+          $publicBase = "https://$env:DO_BUCKET.$region.digitaloceanspaces.com/$prefix"
+          aws s3 cp "dist\$env:WIN_ZIP" "s3://$env:DO_BUCKET/$prefix/$env:WIN_ZIP" --endpoint-url $endpoint --acl public-read
+          aws s3 cp "dist\$env:WIN_ZIP" "s3://$env:DO_BUCKET/$prefix/hik-tpp-monitor-windows-x64-latest.zip" --endpoint-url $endpoint --acl public-read
 
           # Fetch existing latest.json if present so Android/macOS entries are preserved
           $manifestPath = "dist\latest.json"
           try {
-            aws s3 cp "s3://$env:DO_BUCKET/$env:DO_PREFIX/latest.json" $manifestPath --endpoint-url $endpoint
+            aws s3 cp "s3://$env:DO_BUCKET/$prefix/latest.json" $manifestPath --endpoint-url $endpoint
             $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
           } catch {
             $manifest = [PSCustomObject]@{}
@@ -108,4 +116,4 @@ jobs:
             sha256 = $env:WIN_SHA256
           }) -Force
           $manifest | ConvertTo-Json -Depth 5 | Out-File -FilePath $manifestPath -Encoding utf8
-          aws s3 cp $manifestPath "s3://$env:DO_BUCKET/$env:DO_PREFIX/latest.json" --endpoint-url $endpoint --acl public-read --content-type "application/json" --cache-control "no-cache"
+          aws s3 cp $manifestPath "s3://$env:DO_BUCKET/$prefix/latest.json" --endpoint-url $endpoint --acl public-read --content-type "application/json" --cache-control "no-cache"
