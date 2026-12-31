@@ -1,0 +1,91 @@
+name: Build Windows & Publish to DigitalOcean
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          architecture: x64
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze Dart code
+        run: flutter analyze --no-pub
+
+      - name: Build Windows Release
+        run: flutter build windows --release
+
+      - name: Package Windows Release ZIP
+        shell: pwsh
+        run: |
+          $pubspec = Get-Content pubspec.yaml -Raw
+          if ($pubspec -match 'version:\s*([0-9]+\.[0-9]+\.[0-9]+)\+([0-9]+)') {
+            $ver = $Matches[1]
+            $build = [int]$Matches[2]
+          } else {
+            $ver = "0.2.0"
+            $build = 1
+          }
+          "APP_VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "APP_BUILD=$build" | Out-File -FilePath $env:GITHUB_ENV -Append
+          $zipName = "hik-tpp-monitor-windows-x64-$ver.zip"
+          "WIN_ZIP=$zipName" | Out-File -FilePath $env:GITHUB_ENV -Append
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "dist\$zipName" -Force
+          $hash = (Get-FileHash "dist\$zipName" -Algorithm SHA256).Hash.ToLower()
+          "WIN_SHA256=$hash" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Write-Host "Packaged dist\$zipName (SHA256: $hash)"
+
+      - name: Upload GitHub Actions Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: hik-tpp-monitor-windows-x64
+          path: dist/*.zip
+
+      - name: Upload Windows Build & latest.json to DigitalOcean Spaces
+        if: ${{ secrets.DO_SPACES_KEY != '' && secrets.DO_SPACES_SECRET != '' && secrets.DO_SPACES_BUCKET != '' }}
+        shell: pwsh
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.DO_SPACES_KEY }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.DO_SPACES_SECRET }}
+          DO_BUCKET: ${{ secrets.DO_SPACES_BUCKET }}
+          DO_REGION: ${{ secrets.DO_SPACES_REGION || 'sgp1' }}
+          DO_PREFIX: ${{ secrets.DO_SPACES_PREFIX || 'hik-tpp-monitor' }}
+        run: |
+          $endpoint = "https://$env:DO_REGION.digitaloceanspaces.com"
+          $publicBase = "https://$env:DO_BUCKET.$env:DO_REGION.digitaloceanspaces.com/$env:DO_PREFIX"
+          aws s3 cp "dist\$env:WIN_ZIP" "s3://$env:DO_BUCKET/$env:DO_PREFIX/$env:WIN_ZIP" --endpoint-url $endpoint --acl public-read
+          aws s3 cp "dist\$env:WIN_ZIP" "s3://$env:DO_BUCKET/$env:DO_PREFIX/hik-tpp-monitor-windows-x64-latest.zip" --endpoint-url $endpoint --acl public-read
+
+          # Fetch existing latest.json if present so Android/macOS entries are preserved
+          $manifestPath = "dist\latest.json"
+          try {
+            aws s3 cp "s3://$env:DO_BUCKET/$env:DO_PREFIX/latest.json" $manifestPath --endpoint-url $endpoint
+            $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
+          } catch {
+            $manifest = [PSCustomObject]@{}
+          }
+          $manifest | Add-Member -NotePropertyName version -NotePropertyValue $env:APP_VERSION -Force
+          $manifest | Add-Member -NotePropertyName buildNumber -NotePropertyValue ([int]$env:APP_BUILD) -Force
+          $manifest | Add-Member -NotePropertyName updatedAt -NotePropertyValue (Get-Date).ToUniversalTime().ToString("o") -Force
+          $manifest | Add-Member -NotePropertyName notes -NotePropertyValue "Hik TPP Monitor v$env:APP_VERSION (Build $env:APP_BUILD)" -Force
+          $manifest | Add-Member -NotePropertyName windows -NotePropertyValue ([PSCustomObject]@{
+            url = "$publicBase/$env:WIN_ZIP"
+            sha256 = $env:WIN_SHA256
+          }) -Force
+          $manifest | ConvertTo-Json -Depth 5 | Out-File -FilePath $manifestPath -Encoding utf8
+          aws s3 cp $manifestPath "s3://$env:DO_BUCKET/$env:DO_PREFIX/latest.json" --endpoint-url $endpoint --acl public-read --content-type "application/json" --cache-control "no-cache"

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<plugin>
+  <dso file="HPStreamCom.dll" />
+  <function init="HP_StreamCom_Init" uninit="HP_StreamCom_Uninit" start="HP_StreamCom_Start" stop="HP_StreamCom_Stop" msgcb="HP_StreamCom_SetMsgCallBack" error="HP_StreamCom_GetLastError" version="HP_StreamCom_GetVersion"/>
+</plugin>

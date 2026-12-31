@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<Config>
+    <Platform>
+        <HPP>
+            <Addr>https://hpc-sgp-uat-7.hik-partner.com</Addr>
+        </HPP>
+    </Platform>
+    <Communication>
+        <ConnectTimeOut>60</ConnectTimeOut>
+        <RecvTimeOut>60</RecvTimeOut>
+        <EzvizTokenCacheTimeOut>300</EzvizTokenCacheTimeOut>
+        <ISAPIEnAuthCacheTimeOut>300</ISAPIEnAuthCacheTimeOut>
+    </Communication>
+</Config>

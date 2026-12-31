@@ -1,0 +1,228 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
+
+import 'settings.dart';
+
+class UpdateInfo {
+  const UpdateInfo({
+    required this.version,
+    required this.buildNumber,
+    required this.notes,
+    required this.downloadUrl,
+    required this.sha256,
+    required this.hasUpdate,
+  });
+
+  final String version;
+  final int buildNumber;
+  final String notes;
+  final String downloadUrl;
+  final String sha256;
+  final bool hasUpdate;
+}
+
+/// Cross-platform In-App Auto Update service.
+/// Reads `latest.json` hosted on DigitalOcean Spaces (or any HTTPS static host),
+/// verifies SHA-256, and triggers native install on Android (APK) or Windows (ZIP self-update).
+class UpdateService {
+  UpdateService(this.settings);
+  final AppSettings settings;
+
+  static const String currentVersion = '0.2.0';
+  static const int currentBuildNumber = 1;
+  static const _androidChannel = MethodChannel('hik_tpp/updater');
+
+  String get _platformKey {
+    if (kIsWeb) return 'web';
+    if (Platform.isAndroid) return 'android';
+    if (Platform.isWindows) return 'windows';
+    if (Platform.isMacOS) return 'macos';
+    return 'linux';
+  }
+
+  static bool _isNewerVersion(
+    String remoteVer,
+    int remoteBuild,
+    String localVer,
+    int localBuild,
+  ) {
+    final rParts = remoteVer.split('.').map((e) => int.tryParse(e) ?? 0).toList();
+    final lParts = localVer.split('.').map((e) => int.tryParse(e) ?? 0).toList();
+    for (var i = 0; i < 3; i++) {
+      final r = i < rParts.length ? rParts[i] : 0;
+      final l = i < lParts.length ? lParts[i] : 0;
+      if (r != l) return r > l;
+    }
+    return remoteBuild > localBuild;
+  }
+
+  Future<UpdateInfo?> checkForUpdate() async {
+    final url = settings.updateManifestUrl.trim();
+    if (url.isEmpty) return null;
+
+    final uri = Uri.parse(url);
+    final res = await http
+        .get(uri, headers: {'Cache-Control': 'no-cache'})
+        .timeout(const Duration(seconds: 12));
+    if (res.statusCode != 200) {
+      throw Exception('Update check failed (HTTP ${res.statusCode})');
+    }
+
+    final body = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
+    final version = '${body['version'] ?? currentVersion}'.trim();
+    final buildNumber = int.tryParse('${body['buildNumber'] ?? 0}') ?? 0;
+    final notes = '${body['notes'] ?? ''}'.trim();
+
+    final platformEntry = body[_platformKey];
+    if (platformEntry is! Map<String, dynamic>) {
+      return UpdateInfo(
+        version: version,
+        buildNumber: buildNumber,
+        notes: notes,
+        downloadUrl: '',
+        sha256: '',
+        hasUpdate: false,
+      );
+    }
+
+    final downloadUrl = '${platformEntry['url'] ?? ''}'.trim();
+    final sha = '${platformEntry['sha256'] ?? ''}'.trim().toLowerCase();
+    final hasUpdate = downloadUrl.isNotEmpty &&
+        _isNewerVersion(version, buildNumber, currentVersion, currentBuildNumber);
+
+    return UpdateInfo(
+      version: version,
+      buildNumber: buildNumber,
+      notes: notes,
+      downloadUrl: downloadUrl,
+      sha256: sha,
+      hasUpdate: hasUpdate,
+    );
+  }
+
+  Future<String> downloadAndInstall(
+    UpdateInfo info, {
+    void Function(double progress, String status)? onProgress,
+  }) async {
+    if (info.downloadUrl.isEmpty) {
+      throw Exception('No download URL available for $_platformKey');
+    }
+
+    onProgress?.call(0.0, 'Downloading v${info.version}…');
+    final targetDir = await _resolveDownloadDir();
+    final ext = Platform.isAndroid
+        ? '.apk'
+        : (Platform.isWindows ? '.zip' : (Platform.isMacOS ? '.dmg' : '.bin'));
+    final filePath =
+        '$targetDir${Platform.pathSeparator}hik_tpp_update_${info.version}$ext';
+    final file = File(filePath);
+    if (await file.exists()) {
+      await file.delete();
+    }
+
+    final client = http.Client();
+    try {
+      final req = http.Request('GET', Uri.parse(info.downloadUrl));
+      final resp = await client.send(req).timeout(const Duration(seconds: 30));
+      if (resp.statusCode != 200) {
+        throw Exception('Download failed (HTTP ${resp.statusCode})');
+      }
+
+      final total = resp.contentLength ?? 0;
+      var received = 0;
+      final sink = file.openWrite();
+      final bytesBuilder = <int>[];
+
+      await for (final chunk in resp.stream) {
+        sink.add(chunk);
+        if (info.sha256.isNotEmpty) {
+          bytesBuilder.addAll(chunk);
+        }
+        received += chunk.length;
+        if (total > 0) {
+          final p = (received / total).clamp(0.0, 1.0);
+          final mb = (received / (1024 * 1024)).toStringAsFixed(1);
+          final totalMb = (total / (1024 * 1024)).toStringAsFixed(1);
+          onProgress?.call(p, 'Downloading $mb / $totalMb MB…');
+        } else {
+          final mb = (received / (1024 * 1024)).toStringAsFixed(1);
+          onProgress?.call(0.0, 'Downloading $mb MB…');
+        }
+      }
+      await sink.flush();
+      await sink.close();
+
+      if (info.sha256.isNotEmpty) {
+        onProgress?.call(1.0, 'Verifying SHA-256 checksum…');
+        final actual = sha256.convert(bytesBuilder).toString().toLowerCase();
+        if (actual != info.sha256) {
+          await file.delete();
+          throw Exception('Checksum mismatch! Expected ${info.sha256}, got $actual');
+        }
+      }
+    } finally {
+      client.close();
+    }
+
+    if (Platform.isAndroid) {
+      onProgress?.call(1.0, 'Launching Android installer…');
+      await _androidChannel.invokeMethod('installApk', {'path': filePath});
+      return 'Android installer opened for v${info.version}';
+    }
+
+    if (Platform.isWindows) {
+      onProgress?.call(1.0, 'Applying Windows update and restarting…');
+      await _applyWindowsZipUpdate(filePath);
+      return 'Restarting to apply v${info.version}…';
+    }
+
+    if (Platform.isMacOS) {
+      await Process.start('open', [filePath], mode: ProcessStartMode.detached);
+      return 'Opened update package: $filePath';
+    }
+
+    return 'Downloaded update to: $filePath';
+  }
+
+  Future<String> _resolveDownloadDir() async {
+    if (Platform.isAndroid) {
+      final dir = await _androidChannel.invokeMethod<String>('getUpdateDir');
+      if (dir != null && dir.isNotEmpty) return dir;
+    }
+    return Directory.systemTemp.path;
+  }
+
+  Future<void> _applyWindowsZipUpdate(String zipPath) async {
+    final exePath = Platform.resolvedExecutable;
+    final appDir = File(exePath).parent.path;
+    final tempDir = Directory.systemTemp.path;
+    final extractDir = '$tempDir\\hik_tpp_update_extracted';
+    final scriptPath = '$tempDir\\hik_tpp_apply_update.ps1';
+
+    final script = '''
+\$ErrorActionPreference = "Stop"
+Start-Sleep -Seconds 2
+try { Wait-Process -Id $pid -Timeout 15 -ErrorAction SilentlyContinue } catch {}
+if (Test-Path "$extractDir") { Remove-Item -Recurse -Force "$extractDir" }
+Expand-Archive -Path "$zipPath" -DestinationPath "$extractDir" -Force
+Copy-Item -Path "$extractDir\\*" -Destination "$appDir" -Recurse -Force
+Remove-Item -Recurse -Force "$extractDir" -ErrorAction SilentlyContinue
+Start-Process -FilePath "$exePath"
+''';
+    await File(scriptPath).writeAsString(script);
+    await Process.start(
+      'powershell.exe',
+      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', scriptPath],
+      mode: ProcessStartMode.detached,
+    );
+    // Give detached updater a moment to spawn, then exit current process so DLLs unlock
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    exit(0);
+  }
+}

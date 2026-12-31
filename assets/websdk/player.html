@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Hik TPP Video Player</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    background: #0b0b0c;
+    overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    color: #ccc;
+  }
+  #playWind, #hlsGrid {
+    width: 100%;
+    height: 100%;
+    position: absolute;
+    inset: 0;
+  }
+  #hlsGrid {
+    display: none;
+    grid-template-columns: repeat(2, 1fr);
+    grid-template-rows: repeat(2, 1fr);
+    gap: 2px;
+    background: #1a1a1d;
+  }
+  .hls-cell {
+    position: relative;
+    background: #000;
+    border: 2px solid #2d2d30;
+    box-sizing: border-box;
+    overflow: hidden;
+    cursor: pointer;
+  }
+  .hls-cell.selected {
+    border-color: #d32f2f;
+  }
+  .hls-cell video {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    background: #000;
+  }
+  .hls-label {
+    position: absolute;
+    left: 6px;
+    top: 6px;
+    font-size: 11px;
+    background: rgba(0, 0, 0, 0.65);
+    padding: 2px 6px;
+    border-radius: 3px;
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<div id="playWind"></div>
+<div id="hlsGrid"></div>
+<script src="dist/polyfill2.js"></script>
+<script src="dist/jsPlugin-1.2.0.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
+<script>
+(function () {
+  var params = new URLSearchParams(window.location.search);
+  var initialSplit = parseInt(params.get('split') || '1', 10);
+  var maxSplit = parseInt(params.get('maxSplit') || '3', 10);
+  var selectedWnd = 0;
+  var activeEngine = 'jsplugin'; // 'jsplugin' | 'hls'
+  var hlsInstances = {};
+  var hlsVideos = [];
+  var hlsLabels = [];
+  var currentSplit = initialSplit;
+
+  function emit(type, payload) {
+    if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
+      window.flutter_inappwebview.callHandler('onEvent', type, payload || {});
+    }
+  }
+
+  // --- Engine 1: Hik DeviceGateway JSPlugin (WASM) ---
+  var jsDecoder = new JSPlugin({
+    szId: 'playWind',
+    iWidth: window.innerWidth || 800,
+    iHeight: window.innerHeight || 450,
+    iMaxSplit: maxSplit,
+    iCurrentSplit: initialSplit,
+    szBasePath: './dist',
+    oStyle: {
+      border: '#2d2d30',
+      borderSelect: '#d32f2f',
+      background: '#000000'
+    },
+    bOnlySupportJSDecoder: true
+  });
+
+  jsDecoder.JS_SetWindowControlCallback({
+    windowEventSelect: function (iWndIndex) {
+      selectedWnd = iWndIndex;
+      emit('select', { wnd: iWndIndex });
+    },
+    pluginErrorHandler: function (iWndIndex, iErrorCode, oError) {
+      emit('error', {
+        wnd: iWndIndex,
+        code: String(iErrorCode),
+        msg: oError ? String(oError) : ('Error ' + iErrorCode)
+      });
+    },
+    performanceLack: function () {
+      emit('status', { msg: 'Performance warning: too many streams or high bitrate' });
+    }
+  });
+
+  // --- Engine 2: Hik-Connect HLS (.m3u8) Grid ---
+  var hlsGrid = document.getElementById('hlsGrid');
+  var playWind = document.getElementById('playWind');
+
+  function buildHlsGrid(split) {
+    currentSplit = split;
+    hlsGrid.style.gridTemplateColumns = 'repeat(' + split + ', 1fr)';
+    hlsGrid.style.gridTemplateRows = 'repeat(' + split + ', 1fr)';
+    var total = split * split;
+    while (hlsVideos.length < total) {
+      var idx = hlsVideos.length;
+      var cell = document.createElement('div');
+      cell.className = 'hls-cell' + (idx === selectedWnd ? ' selected' : '');
+      cell.dataset.wnd = idx;
+      cell.onclick = (function (i) {
+        return function () {
+          selectHlsCell(i);
+          emit('select', { wnd: i });
+        };
+      })(idx);
+      var v = document.createElement('video');
+      v.autoplay = true;
+      v.playsInline = true;
+      v.muted = true;
+      v.controls = false;
+      var lbl = document.createElement('div');
+      lbl.className = 'hls-label';
+      lbl.textContent = 'Window #' + (idx + 1);
+      cell.appendChild(v);
+      cell.appendChild(lbl);
+      hlsGrid.appendChild(cell);
+      hlsVideos.push(v);
+      hlsLabels.push(lbl);
+    }
+    Array.from(hlsGrid.children).forEach(function (el, i) {
+      el.style.display = i < total ? 'block' : 'none';
+    });
+  }
+
+  function selectHlsCell(idx) {
+    selectedWnd = idx;
+    Array.from(hlsGrid.children).forEach(function (el, i) {
+      el.classList.toggle('selected', i === idx);
+    });
+  }
+
+  function switchEngine(engine) {
+    activeEngine = engine;
+    if (engine === 'hls') {
+      playWind.style.display = 'none';
+      hlsGrid.style.display = 'grid';
+      buildHlsGrid(currentSplit);
+    } else {
+      hlsGrid.style.display = 'none';
+      playWind.style.display = 'block';
+      jsDecoder.JS_Resize(window.innerWidth, window.innerHeight);
+    }
+  }
+
+  function stopHls(idx) {
+    if (hlsInstances[idx]) {
+      hlsInstances[idx].destroy();
+      delete hlsInstances[idx];
+    }
+    var v = hlsVideos[idx];
+    if (v) {
+      v.pause();
+      v.removeAttribute('src');
+      v.load();
+    }
+    if (hlsLabels[idx]) hlsLabels[idx].textContent = 'Window #' + (idx + 1);
+  }
+
+  window.addEventListener('resize', function () {
+    if (activeEngine === 'jsplugin') {
+      jsDecoder.JS_Resize(window.innerWidth, window.innerHeight);
+    }
+  });
+
+  window.hikPlayer = {
+    arrange: function (split) {
+      currentSplit = split;
+      if (activeEngine === 'hls') {
+        buildHlsGrid(split);
+      } else {
+        jsDecoder.JS_ArrangeWindow(split);
+        jsDecoder.JS_Resize(window.innerWidth, window.innerHeight);
+      }
+    },
+    playHls: function (url, label, wnd) {
+      switchEngine('hls');
+      var idx = (typeof wnd === 'number') ? wnd : selectedWnd;
+      if (idx >= hlsVideos.length) buildHlsGrid(currentSplit);
+      stopHls(idx);
+      selectHlsCell(idx);
+      var v = hlsVideos[idx];
+      if (hlsLabels[idx]) hlsLabels[idx].textContent = label || ('Window #' + (idx + 1));
+
+      if (window.Hls && window.Hls.isSupported()) {
+        var hls = new Hls({ lowLatencyMode: true });
+        hls.loadSource(url);
+        hls.attachMedia(v);
+        hls.on(Hls.Events.MANIFEST_PARSED, function () {
+          v.play().catch(function () {});
+          emit('status', { wnd: idx, msg: 'Playing HLS: ' + (label || '') });
+        });
+        hls.on(Hls.Events.ERROR, function (_, data) {
+          if (data && data.fatal) {
+            emit('error', { wnd: idx, msg: 'HLS error: ' + data.details });
+          }
+        });
+        hlsInstances[idx] = hls;
+      } else if (v.canPlayType('application/vnd.apple.mpegurl')) {
+        v.src = url;
+        v.play().then(function () {
+          emit('status', { wnd: idx, msg: 'Playing HLS: ' + (label || '') });
+        }).catch(function (err) {
+          emit('error', { wnd: idx, msg: 'HLS play failed: ' + err });
+        });
+      } else {
+        emit('error', { wnd: idx, msg: 'HLS not supported in this webview' });
+      }
+    },
+    playLive: function (accessUrl, playUrl, auth, wnd) {
+      switchEngine('jsplugin');
+      var idx = (typeof wnd === 'number') ? wnd : selectedWnd;
+      jsDecoder.JS_Play(accessUrl, { playURL: playUrl, auth: auth }, idx).then(function () {
+        emit('status', { wnd: idx, msg: 'Live playing' });
+      }, function (err) {
+        emit('error', { wnd: idx, msg: 'Live failed: ' + (err ? JSON.stringify(err) : 'check WS URL / auth') });
+      });
+    },
+    playBack: function (accessUrl, playUrl, auth, wnd) {
+      switchEngine('jsplugin');
+      var idx = (typeof wnd === 'number') ? wnd : selectedWnd;
+      jsDecoder.JS_Play(accessUrl, { playURL: playUrl, auth: auth }, idx, ' ', ' ').then(function () {
+        emit('status', { wnd: idx, msg: 'Playback started' });
+      }, function (err) {
+        emit('error', { wnd: idx, msg: 'Playback failed: ' + (err ? JSON.stringify(err) : 'check WS URL') });
+      });
+    },
+    stop: function (wnd) {
+      var idx = (typeof wnd === 'number') ? wnd : selectedWnd;
+      if (activeEngine === 'hls') {
+        stopHls(idx);
+      } else {
+        jsDecoder.JS_Stop(idx).catch(function () {});
+      }
+    },
+    stopAll: function () {
+      if (activeEngine === 'hls') {
+        for (var i = 0; i < hlsVideos.length; i++) stopHls(i);
+      } else {
+        jsDecoder.JS_StopRealPlayAll();
+      }
+    },
+    fast: function (wnd) {
+      var idx = (typeof wnd === 'number') ? wnd : selectedWnd;
+      if (activeEngine === 'hls' && hlsVideos[idx]) {
+        hlsVideos[idx].playbackRate = Math.min(4, hlsVideos[idx].playbackRate * 2);
+      } else {
+        jsDecoder.JS_Fast(idx).catch(function () {});
+      }
+    },
+    slow: function (wnd) {
+      var idx = (typeof wnd === 'number') ? wnd : selectedWnd;
+      if (activeEngine === 'hls' && hlsVideos[idx]) {
+        hlsVideos[idx].playbackRate = Math.max(0.25, hlsVideos[idx].playbackRate / 2);
+      } else {
+        jsDecoder.JS_Slow(idx).catch(function () {});
+      }
+    },
+    openSound: function (wnd) {
+      var idx = (typeof wnd === 'number') ? wnd : selectedWnd;
+      if (activeEngine === 'hls' && hlsVideos[idx]) {
+        hlsVideos[idx].muted = false;
+      } else {
+        jsDecoder.JS_OpenSound(idx);
+      }
+    },
+    closeSound: function () {
+      if (activeEngine === 'hls') {
+        hlsVideos.forEach(function (v) { v.muted = true; });
+      } else {
+        jsDecoder.JS_CloseSound();
+      }
+    },
+    capture: function (wnd) {
+      var idx = (typeof wnd === 'number') ? wnd : selectedWnd;
+      if (activeEngine === 'hls') {
+        emit('status', { wnd: idx, msg: 'Use system screenshot for HLS stream' });
+      } else {
+        jsDecoder.JS_CapturePicture(idx, 'capture_' + Date.now(), 'JPEG').then(function () {
+          emit('status', { wnd: idx, msg: 'Snapshot captured' });
+        }, function () {
+          emit('error', { wnd: idx, msg: 'Snapshot failed' });
+        });
+      }
+    }
+  };
+
+  setTimeout(function () {
+    jsDecoder.JS_Resize(window.innerWidth, window.innerHeight);
+    emit('ready', { split: initialSplit });
+  }, 150);
+})();
+</script>
+</body>
+</html>
