@@ -63,10 +63,22 @@ class UpdateService {
   }
 
   Future<UpdateInfo?> checkForUpdate() async {
-    final url = settings.updateManifestUrl.trim();
-    if (url.isEmpty) return null;
+    final rawUrl = settings.updateManifestUrl.trim();
+    if (rawUrl.isEmpty) return null;
 
-    final uri = Uri.parse(url);
+    // Support both:
+    // 1) MS Dashboard API base URL (e.g. https://m2s.space/api -> /app/version?platform=...&current_version_code=...)
+    // 2) Static DigitalOcean Spaces latest.json URL
+    final isJsonManifest = rawUrl.toLowerCase().endsWith('.json');
+    final uri = isJsonManifest
+        ? Uri.parse(rawUrl)
+        : Uri.parse('${rawUrl.replaceAll(RegExp(r'/+$'), '')}/app/version').replace(
+            queryParameters: {
+              'platform': _platformKey,
+              'current_version_code': '$currentBuildNumber',
+            },
+          );
+
     final res = await http
         .get(uri, headers: {'Cache-Control': 'no-cache'})
         .timeout(const Duration(seconds: 12));
@@ -75,6 +87,38 @@ class UpdateService {
     }
 
     final body = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
+
+    // MS Dashboard API response format: { update_available, latest_release: { version_name, version_code, download_url, release_notes, is_force_update } }
+    if (body.containsKey('latest_release') || body.containsKey('update_available')) {
+      final latest = body['latest_release'];
+      if (latest is! Map<String, dynamic>) {
+        return const UpdateInfo(
+          version: currentVersion,
+          buildNumber: currentBuildNumber,
+          notes: '',
+          downloadUrl: '',
+          sha256: '',
+          hasUpdate: false,
+        );
+      }
+      final version = '${latest['version_name'] ?? currentVersion}'.trim();
+      final buildNumber = int.tryParse('${latest['version_code'] ?? 0}') ?? 0;
+      final notes = '${latest['release_notes'] ?? ''}'.trim();
+      final downloadUrl = '${latest['download_url'] ?? ''}'.trim();
+      final hasUpdate = (body['update_available'] == true ||
+              _isNewerVersion(version, buildNumber, currentVersion, currentBuildNumber)) &&
+          downloadUrl.isNotEmpty;
+      return UpdateInfo(
+        version: version,
+        buildNumber: buildNumber,
+        notes: notes,
+        downloadUrl: downloadUrl,
+        sha256: '${latest['sha256'] ?? ''}'.trim().toLowerCase(),
+        hasUpdate: hasUpdate,
+      );
+    }
+
+    // Static latest.json manifest format
     final version = '${body['version'] ?? currentVersion}'.trim();
     final buildNumber = int.tryParse('${body['buildNumber'] ?? 0}') ?? 0;
     final notes = '${body['notes'] ?? ''}'.trim();

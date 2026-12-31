@@ -56,6 +56,26 @@ jobs:
           name: hik-tpp-monitor-windows-x64
           path: dist/*.zip
 
+      - name: Auto-Publish Windows Release to MS Dashboard
+        if: ${{ secrets.CI_PUBLISH_TOKEN != '' }}
+        shell: pwsh
+        env:
+          API_BASE_URL: ${{ secrets.API_BASE_URL }}
+          CI_PUBLISH_TOKEN: ${{ secrets.CI_PUBLISH_TOKEN }}
+        run: |
+          $apiBase = if ($env:API_BASE_URL) { $env:API_BASE_URL.TrimEnd('/') } else { 'https://m2s.space/api' }
+          $notes = "Hik TPP Monitor Windows x64 v$env:APP_VERSION (Build $env:APP_BUILD) — Built via GitHub Actions"
+          $zipFile = "dist\$env:WIN_ZIP"
+          curl.exe --fail-with-body -X POST "$apiBase/app/ci-publish" `
+            -H "x-ci-token: $env:CI_PUBLISH_TOKEN" `
+            -F "version_name=$env:APP_VERSION" `
+            -F "version_code=$env:APP_BUILD" `
+            -F "platform=windows" `
+            -F "is_force_update=false" `
+            -F "release_notes=$notes" `
+            -F "created_by=GitHub Actions" `
+            -F "file=@$zipFile"
+
       - name: Upload Windows Build & latest.json to DigitalOcean Spaces
         if: ${{ secrets.DO_SPACES_KEY != '' && secrets.DO_SPACES_SECRET != '' && secrets.DO_SPACES_BUCKET != '' }}
         shell: pwsh
