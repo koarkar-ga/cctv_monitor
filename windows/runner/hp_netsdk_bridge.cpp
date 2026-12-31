@@ -14,7 +14,10 @@
 #ifndef OS_WINDOWS
 #define OS_WINDOWS
 #endif
+#pragma warning(push)
+#pragma warning(disable : 4091)
 #include "HPNetSDK.h"
+#pragma warning(pop)
 
 namespace {
 
