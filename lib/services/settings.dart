@@ -27,7 +27,8 @@ class AppSettings extends ChangeNotifier {
 
   String streamType = 'sub'; // main | sub
   bool demoMode = true;
-  String updateManifestUrl = '';
+  String updateManifestUrl =
+      'https://itstorage.sgp1.digitaloceanspaces.com/hik-tpp-monitor/latest.json';
   bool autoCheckUpdates = true;
   List<Camera> manualCameras = [];
 
