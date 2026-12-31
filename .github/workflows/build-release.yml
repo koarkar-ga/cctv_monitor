@@ -2,7 +2,7 @@ name: Build Windows & Publish to DigitalOcean
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, hik-tpp ]
     tags: [ 'v*' ]
   workflow_dispatch:
 
