@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+from __future__ import annotations
+
 """
 Upload Android APK (or any release file) and update latest.json on DigitalOcean Spaces
 using pure Python standard library (AWS Signature V4, zero third-party packages).
