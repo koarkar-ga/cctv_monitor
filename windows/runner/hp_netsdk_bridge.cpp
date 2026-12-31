@@ -159,6 +159,7 @@ HWND HpNetSdkBridge::EnsureSlotWindow(int slot_id) {
 
 void HpNetSdkBridge::StopLiveSlot(int slot_id) {
   int handle = -1;
+  HWND hwnd = nullptr;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     auto it = live_handles_.find(slot_id);
@@ -166,14 +167,20 @@ void HpNetSdkBridge::StopLiveSlot(int slot_id) {
       handle = it->second;
       live_handles_.erase(it);
     }
+    auto hit = slot_hwnds_.find(slot_id);
+    if (hit != slot_hwnds_.end()) hwnd = hit->second;
   }
   if (handle >= 0) {
     HPNet_StopRealPlay(handle);
+  }
+  if (hwnd && IsWindow(hwnd)) {
+    ShowWindow(hwnd, SW_HIDE);
   }
 }
 
 void HpNetSdkBridge::StopPlaybackSlot(int slot_id) {
   int handle = -1;
+  HWND hwnd = nullptr;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     auto it = playback_handles_.find(slot_id);
@@ -181,9 +188,14 @@ void HpNetSdkBridge::StopPlaybackSlot(int slot_id) {
       handle = it->second;
       playback_handles_.erase(it);
     }
+    auto hit = slot_hwnds_.find(slot_id);
+    if (hit != slot_hwnds_.end()) hwnd = hit->second;
   }
   if (handle >= 0) {
     HPNet_StopPlayBack(handle);
+  }
+  if (hwnd && IsWindow(hwnd)) {
+    ShowWindow(hwnd, SW_HIDE);
   }
 }
 
@@ -264,12 +276,19 @@ void HpNetSdkBridge::HandleMethodCall(
     const int h = static_cast<int>(GetDoubleArg(args, "height", 0));
     const bool visible = GetBoolArg(args, "visible", true);
     HWND child = EnsureSlotWindow(slot_id);
+    bool is_playing = false;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      is_playing = live_handles_.count(slot_id) > 0 ||
+                   playback_handles_.count(slot_id) > 0;
+    }
     if (child) {
-      if (visible && w > 0 && h > 0) {
+      if (visible && is_playing && w > 0 && h > 0) {
         SetWindowPos(child, HWND_TOP, x, y, w, h,
                      SWP_NOACTIVATE | SWP_SHOWWINDOW);
       } else {
-        ShowWindow(child, SW_HIDE);
+        SetWindowPos(child, HWND_TOP, x, y, w > 0 ? w : 1, h > 0 ? h : 1,
+                     SWP_NOACTIVATE | SWP_HIDEWINDOW);
       }
     }
     result->Success(flutter::EncodableValue(true));

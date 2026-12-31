@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hik TPP Monitor — Web</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.18/dist/hls.min.js"></script>
+  <script src="/websdk/polyfill2.js"></script>
+  <script src="/websdk/jsPlugin-1.2.0.min.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <nav class="nav-rail" aria-label="Primary navigation">
+      <div class="brand" title="Hik TPP Monitor">
+        <span class="brand-dot"></span>
+        <span class="brand-text">HIK</span>
+      </div>
+      <button class="nav-btn active" data-tab="live" title="Live Monitoring">
+        <span class="nav-icon">📹</span><span>Live</span>
+      </button>
+      <button class="nav-btn" data-tab="playback" title="Playback">
+        <span class="nav-icon">⏪</span><span>Playback</span>
+      </button>
+      <button class="nav-btn" data-tab="alerts" title="Real-Time Alerts">
+        <span class="nav-icon">🔔</span><span>Alerts</span>
+        <span id="alert-badge" class="badge hidden">0</span>
+      </button>
+      <button class="nav-btn" data-tab="devices" title="Devices">
+        <span class="nav-icon">🖥️</span><span>Devices</span>
+      </button>
+      <button class="nav-btn" data-tab="settings" title="Settings">
+        <span class="nav-icon">⚙️</span><span>Settings</span>
+      </button>
+    </nav>
+
+    <main class="main-area">
+      <!-- ==================== LIVE MONITORING ==================== -->
+      <section id="tab-live" class="tab-panel active">
+        <header class="toolbar">
+          <div class="toolbar-left">
+            <h1>Live Monitoring</h1>
+            <span id="live-window-chip" class="chip">Window #1</span>
+            <span id="mode-chip" class="chip chip-muted">Hik-Partner Pro</span>
+          </div>
+          <div class="toolbar-right">
+            <div class="segmented" id="split-group">
+              <button data-split="1">1×1</button>
+              <button data-split="2" class="active">2×2</button>
+              <button data-split="3">3×3</button>
+            </div>
+            <button id="btn-live-audio" class="icon-btn" title="Toggle Audio">🔇</button>
+            <button id="btn-live-snap" class="icon-btn" title="Snapshot">📷</button>
+            <button id="btn-live-stop" class="icon-btn" title="Stop Selected">⏹️</button>
+            <button id="btn-live-stop-all" class="icon-btn" title="Stop All">✖️</button>
+            <button id="btn-live-refresh" class="icon-btn" title="Reload Devices & Cameras">🔄</button>
+          </div>
+        </header>
+
+        <div class="live-body">
+          <aside class="tree-sidebar">
+            <div class="tree-search">
+              <input id="tree-search-input" type="search" placeholder="Search device or camera…" />
+            </div>
+            <div id="inventory-error" class="error-banner hidden"></div>
+            <div id="device-tree" class="device-tree"></div>
+          </aside>
+
+          <div class="player-stage">
+            <div id="hls-grid" class="video-grid grid-2"></div>
+            <div id="jsplugin-live" class="jsplugin-box hidden"></div>
+          </div>
+        </div>
+
+        <footer id="live-status" class="status-bar">
+          Select a camera from the device tree to start live view
+        </footer>
+      </section>
+
+      <!-- ==================== PLAYBACK ==================== -->
+      <section id="tab-playback" class="tab-panel">
+        <header class="toolbar wrap">
+          <h1>Playback</h1>
+          <select id="pb-camera" class="input"></select>
+          <input id="pb-date" type="date" class="input" />
+          <input id="pb-from" type="time" class="input" value="00:00" />
+          <input id="pb-to" type="time" class="input" value="23:59" />
+          <button id="btn-pb-search" class="btn btn-outline">Search</button>
+          <button id="btn-pb-play" class="btn btn-primary">▶ Play by Time</button>
+          <button id="btn-pb-stop" class="icon-btn" title="Stop">⏹️</button>
+          <button id="btn-pb-audio" class="icon-btn" title="Toggle Audio">🔇</button>
+          <button id="btn-pb-snap" class="icon-btn" title="Snapshot">📷</button>
+        </header>
+
+        <div class="live-body">
+          <aside id="pb-segments-panel" class="tree-sidebar hidden">
+            <div class="panel-subtitle">Recording Segments</div>
+            <div id="pb-segments" class="segment-list"></div>
+          </aside>
+          <div class="player-stage">
+            <div id="pb-hls-wrap" class="video-grid grid-1">
+              <div class="video-cell selected">
+                <div class="cell-header" id="pb-label">Playback</div>
+                <video id="pb-video" controls playsinline muted></video>
+              </div>
+            </div>
+            <div id="jsplugin-pb" class="jsplugin-box hidden"></div>
+          </div>
+        </div>
+
+        <footer id="pb-status" class="status-bar">
+          Select camera and time range to search or play
+        </footer>
+      </section>
+
+      <!-- ==================== ALERTS ==================== -->
+      <section id="tab-alerts" class="tab-panel">
+        <header class="toolbar">
+          <div class="toolbar-left">
+            <h1>Real-Time Alerts</h1>
+            <span id="alert-conn-chip" class="chip">Disconnected</span>
+            <span id="alert-hb" class="muted"></span>
+          </div>
+          <div class="toolbar-right">
+            <button id="btn-alert-notify" class="btn btn-outline">Enable Browser Notifications</button>
+            <button id="btn-alert-reconnect" class="icon-btn" title="Reconnect">🔄</button>
+            <button id="btn-alert-read" class="btn btn-outline">Mark all read</button>
+          </div>
+        </header>
+        <div id="alert-error" class="error-banner hidden"></div>
+        <div id="alert-list" class="scroll-list"></div>
+      </section>
+
+      <!-- ==================== DEVICES ==================== -->
+      <section id="tab-devices" class="tab-panel">
+        <header class="toolbar">
+          <h1>Devices Management</h1>
+          <button id="btn-dev-refresh" class="btn btn-outline">🔄 Refresh</button>
+        </header>
+        <div class="scroll-pane">
+          <div class="card">
+            <h2>Add Device by Serial No. &amp; Verification Code</h2>
+            <div class="form-grid">
+              <label>
+                <span>Device Name (optional)</span>
+                <input id="dev-name" class="input" placeholder="e.g. Office NVR" />
+              </label>
+              <label>
+                <span>Device Serial No. *</span>
+                <input id="dev-serial" class="input" placeholder="e.g. Q01728482" />
+              </label>
+              <label>
+                <span>Verification Code *</span>
+                <input id="dev-code" class="input" placeholder="6-letter code on device label" />
+              </label>
+              <label>
+                <span>Site / Area</span>
+                <select id="dev-area" class="input"></select>
+              </label>
+            </div>
+            <div class="row-actions">
+              <button id="btn-dev-add" class="btn btn-primary">+ Add Device</button>
+              <span id="dev-add-status" class="muted"></span>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>Connected Devices (<span id="dev-count">0</span>)</h2>
+            <div id="device-table" class="device-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== SETTINGS ==================== -->
+      <section id="tab-settings" class="tab-panel">
+        <header class="toolbar">
+          <h1>Connection Settings</h1>
+        </header>
+        <div class="scroll-pane">
+          <div class="card settings-card">
+            <div class="segmented" id="mode-selector">
+              <button data-mode="hikPartnerPro" class="active">Hik-Partner Pro</button>
+              <button data-mode="hikConnectTeams">Hik-Connect Teams</button>
+              <button data-mode="deviceGateway">DeviceGateway</button>
+            </div>
+
+            <div id="fields-hikPartnerPro" class="mode-fields">
+              <label>
+                <span>Hik-Partner Pro Account (API Key)</span>
+                <input id="s-hppAppKey" class="input" placeholder="From hik-partner.com → My Service → API Integration" />
+              </label>
+              <label>
+                <span>Password (API Secret)</span>
+                <input id="s-hppSecretKey" type="password" class="input" />
+              </label>
+              <p class="hint">
+                Hik-Partner Pro OpenAPI supports Site/Device Serial Add, Device/Camera Tree &amp; Cloud Alerts in Web.
+                For Browser Live View &amp; Playback video, use <strong>Hik-Connect for Teams (HLS)</strong> or <strong>Hik DeviceGateway (WebSDK WASM)</strong>.
+              </p>
+            </div>
+
+            <div id="fields-hikConnectTeams" class="mode-fields hidden">
+              <label>
+                <span>Region</span>
+                <select id="s-hctRegionUrl" class="input">
+                  <option value="https://isgp-team.hikcentralconnect.com">Singapore / Asia-Pacific (isgp-team)</option>
+                  <option value="https://ieu-team.hikcentralconnect.com">Europe (ieu-team)</option>
+                  <option value="https://ius-team.hikcentralconnect.com">North America (ius-team)</option>
+                  <option value="https://isa-team.hikcentralconnect.com">South America (isa-team)</option>
+                  <option value="https://iind-team.hikcentralconnect.com">India (iind-team)</option>
+                  <option value="https://team.hikcentralconnectru.com">Russia (team.hikcentralconnectru)</option>
+                </select>
+              </label>
+              <label>
+                <span>AppKey (AK)</span>
+                <input id="s-hctAppKey" class="input" />
+              </label>
+              <label>
+                <span>SecretKey (SK)</span>
+                <input id="s-hctSecretKey" type="password" class="input" />
+              </label>
+              <label>
+                <span>Stream Encryption / Verification Code (optional)</span>
+                <input id="s-hctStreamCode" type="password" class="input" />
+              </label>
+            </div>
+
+            <div id="fields-deviceGateway" class="mode-fields hidden">
+              <label>
+                <span>DeviceGateway HTTP/HTTPS URL</span>
+                <input id="s-gatewayUrl" class="input" placeholder="http://192.168.1.100:80" />
+              </label>
+              <label>
+                <span>WebSocket Access URL (JS Decoder)</span>
+                <input id="s-wsUrl" class="input" placeholder="ws://192.168.1.100:7681" />
+              </label>
+              <label>
+                <span>Username (HTTP Digest)</span>
+                <input id="s-username" class="input" placeholder="admin" />
+              </label>
+              <label>
+                <span>Password</span>
+                <input id="s-password" type="password" class="input" />
+              </label>
+            </div>
+
+            <div class="row-actions">
+              <span>Stream Quality:</span>
+              <div class="segmented" id="quality-selector">
+                <button data-quality="sub" class="active">Sub-stream / Fluent</button>
+                <button data-quality="main">Main stream / HD</button>
+              </div>
+            </div>
+
+            <div class="row-actions">
+              <button id="btn-save-settings" class="btn btn-primary">💾 Save &amp; Reconnect</button>
+              <span id="settings-status" class="muted"></span>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

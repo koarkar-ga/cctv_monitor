@@ -67,6 +67,8 @@ class _SettingsPageState extends State<SettingsPage> {
       final info = await widget.state.updater.checkForUpdate();
       if (!mounted) return;
       if (info != null && info.hasUpdate) {
+        await widget.state.hpNetSdk.hideAllSlots();
+        if (!mounted) return;
         await showDialog<void>(
           context: context,
           builder: (_) => UpdateDialog(service: widget.state.updater, info: info),

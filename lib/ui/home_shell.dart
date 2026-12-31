@@ -36,6 +36,8 @@ class _HomeShellState extends State<HomeShell> {
     try {
       final info = await widget.state.updater.checkForUpdate();
       if (!mounted || info == null || !info.hasUpdate) return;
+      await widget.state.hpNetSdk.hideAllSlots();
+      if (!mounted) return;
       await showDialog<void>(
         context: context,
         builder: (_) => UpdateDialog(service: widget.state.updater, info: info),
@@ -56,7 +58,10 @@ class _HomeShellState extends State<HomeShell> {
             builder: (_, _) => NavigationRail(
               selectedIndex: _index,
               labelType: NavigationRailLabelType.all,
-              onDestinationSelected: (i) => setState(() => _index = i),
+              onDestinationSelected: (i) {
+                s.hpNetSdk.hideAllSlots();
+                setState(() => _index = i);
+              },
               destinations: [
                 const NavigationRailDestination(
                   icon: Icon(Icons.videocam_outlined),
