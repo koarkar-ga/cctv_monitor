@@ -140,15 +140,6 @@ class _LivePageState extends State<LivePage> {
 
   Future<void> _playCamera(Camera cam) async {
     final s = widget.state.settings;
-    if (s.demoMode) {
-      setState(() {
-        _status = 'Demo Mode: "${cam.name}" selected for Window #${_selectedWnd + 1}. '
-            'Disable Demo Mode in Settings to stream real video.';
-        _isError = false;
-      });
-      return;
-    }
-
     setState(() {
       _status = 'Requesting live stream for ${cam.name}…';
       _isError = false;

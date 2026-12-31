@@ -96,7 +96,7 @@ def put_object(
     if cache_control:
         req.add_header("Cache-Control", cache_control)
 
-    with urllib.request.urlopen(req, timeout=180) as resp:
+    with urllib.request.urlopen(req, timeout=900) as resp:
         if resp.status not in (200, 201, 204):
             raise RuntimeError(f"Upload failed: HTTP {resp.status}")
     return url

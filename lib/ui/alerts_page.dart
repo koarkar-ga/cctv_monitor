@@ -27,11 +27,9 @@ class AlertsPage extends StatelessWidget {
                     color: a.connected ? Colors.greenAccent : Colors.orange,
                   ),
                   label: Text(
-                    state.settings.demoMode
-                        ? 'Demo Mode'
-                        : a.connected
-                            ? 'Subscribed${a.subscriptionId != null ? ' #${a.subscriptionId}' : ''}'
-                            : 'Disconnected',
+                    a.connected
+                        ? 'Subscribed${a.subscriptionId != null ? ' #${a.subscriptionId}' : ''}'
+                        : 'Disconnected',
                   ),
                 ),
                 if (a.lastHeartbeat != null) ...[

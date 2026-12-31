@@ -35,7 +35,6 @@ class AlertService extends ChangeNotifier {
   Timer? _watchdog;
   Timer? _reconnectTimer;
   Timer? _pollTimer;
-  Timer? _demoTimer;
   bool _running = false;
   bool _pollingHct = false;
   bool _disposed = false;
@@ -45,9 +44,7 @@ class AlertService extends ChangeNotifier {
   void start() {
     stop();
     _running = true;
-    if (settings.demoMode) {
-      _startDemo();
-    } else if (settings.mode == ConnectionMode.hikPartnerPro) {
+    if (settings.mode == ConnectionMode.hikPartnerPro) {
       _startHppAlerts();
     } else if (settings.mode == ConnectionMode.hikConnectTeams) {
       _startHctAlerts();
@@ -58,8 +55,6 @@ class AlertService extends ChangeNotifier {
 
   void stop() {
     _running = false;
-    _demoTimer?.cancel();
-    _demoTimer = null;
     _pollTimer?.cancel();
     _pollTimer = null;
     _watchdog?.cancel();
@@ -77,43 +72,6 @@ class AlertService extends ChangeNotifier {
       gateway.unsubscribeAlarms(subId);
     }
     if (!_disposed) notifyListeners();
-  }
-
-  void _startDemo() {
-    connected = true;
-    lastError = null;
-    lastHeartbeat = DateTime.now();
-    _pushEvent(
-      AlarmEvent(
-        id: 'demo-init-${DateTime.now().millisecondsSinceEpoch}',
-        devIndex: 'demo-dev-1',
-        deviceSerial: 'J88106219',
-        channelId: 1,
-        cameraId: 'hct-demo-1',
-        cameraName: 'Front Door (Demo)',
-        type: 'VMD',
-        time: DateTime.now(),
-        description: 'Motion detection alarm (Demo)',
-      ),
-      notifyDesktop: false,
-    );
-    _demoTimer = Timer.periodic(const Duration(seconds: 30), (_) {
-      lastHeartbeat = DateTime.now();
-      _pushEvent(
-        AlarmEvent(
-          id: 'demo-${DateTime.now().millisecondsSinceEpoch}',
-          devIndex: 'demo-dev-1',
-          deviceSerial: 'J88106219',
-          channelId: 1,
-          cameraId: 'hct-demo-1',
-          cameraName: 'Front Door (Demo)',
-          type: 'linedetection',
-          time: DateTime.now(),
-          description: 'Line crossing alarm (Demo)',
-        ),
-        notifyDesktop: true,
-      );
-    });
   }
 
   Future<void> _startHppAlerts() async {

@@ -26,7 +26,6 @@ class AppSettings extends ChangeNotifier {
   String password = '';
 
   String streamType = 'sub'; // main | sub
-  bool demoMode = true;
   String updateManifestUrl =
       'https://itstorage.sgp1.digitaloceanspaces.com/hik-tpp-monitor/latest.json';
   bool autoCheckUpdates = true;
@@ -55,7 +54,6 @@ class AppSettings extends ChangeNotifier {
     username = p.getString('username') ?? username;
     password = p.getString('password') ?? password;
     streamType = p.getString('streamType') ?? streamType;
-    demoMode = p.getBool('demoMode') ?? demoMode;
     updateManifestUrl = p.getString('updateManifestUrl') ?? updateManifestUrl;
     autoCheckUpdates = p.getBool('autoCheckUpdates') ?? autoCheckUpdates;
 
@@ -90,7 +88,6 @@ class AppSettings extends ChangeNotifier {
     await p.setString('username', username);
     await p.setString('password', password);
     await p.setString('streamType', streamType);
-    await p.setBool('demoMode', demoMode);
     await p.setString('updateManifestUrl', updateManifestUrl);
     await p.setBool('autoCheckUpdates', autoCheckUpdates);
     await p.setString(

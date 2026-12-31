@@ -24,7 +24,6 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
   late ConnectionMode _mode = widget.state.settings.mode;
-  late bool _demo = widget.state.settings.demoMode;
   late String _streamType = widget.state.settings.streamType;
 
   // Hik-Partner Pro
@@ -137,14 +136,7 @@ class _SettingsPageState extends State<SettingsPage> {
           selected: {_mode},
           onSelectionChanged: (v) => setState(() => _mode = v.first),
         ),
-        const SizedBox(height: 10),
-        SwitchListTile(
-          title: const Text('Demo mode (no server/credentials needed)'),
-          subtitle: const Text('Turn off to connect using your real API Key / Server'),
-          value: _demo,
-          onChanged: (v) => setState(() => _demo = v),
-        ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 12),
         if (_mode == ConnectionMode.hikPartnerPro) ...[
           _f('Hik-Partner Pro Account (API Key)', _hppAppKey,
               hint: 'From hik-partner.com → My Service → API Integration'),
@@ -225,7 +217,6 @@ class _SettingsPageState extends State<SettingsPage> {
               label: const Text('Save & Reconnect'),
               onPressed: () async {
                 s.mode = _mode;
-                s.demoMode = _demo;
                 s.hppAppKey = _hppAppKey.text.trim();
                 s.hppSecretKey = _hppSecretKey.text.trim();
                 s.hppSafeKey = _hppSafeKey.text.trim();

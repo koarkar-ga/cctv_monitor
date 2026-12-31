@@ -37,8 +37,6 @@ class GatewayClient {
 
   /// POST /ISAPI/ContentMgmt/DeviceMgmt/deviceList?format=json
   Future<List<Camera>> fetchCameras() async {
-    if (s.demoMode) return [..._demoCameras, ...s.manualCameras];
-
     final payload = jsonEncode({
       'SearchDescription': {
         'position': 0,
@@ -94,9 +92,6 @@ class GatewayClient {
   /// `POST /ISAPI/System/streamMedia?format=json&devIndex=<uuid>` (method: preview)
   Future<String> getLiveStreamUrl(Camera cam) async {
     if (cam.customRtspUrl.isNotEmpty) return cam.customRtspUrl;
-    if (s.demoMode) {
-      return 'rtsp://127.0.0.1:554/dac/realplay/${cam.devIndex}${cam.channel}/SUB/TCP?streamform=rtp';
-    }
     final payload = jsonEncode({
       'StreamInfo': {
         'id': '${cam.channel}',
@@ -125,9 +120,6 @@ class GatewayClient {
     DateTime end,
   ) async {
     if (cam.customRtspUrl.isNotEmpty) return cam.customRtspUrl;
-    if (s.demoMode) {
-      return 'rtsp://127.0.0.1:554/dac/playback/camera/${cam.devIndex}${cam.channel}/SUB/TCP?streamform=rtp';
-    }
     final payload = jsonEncode({
       'StreamInfo': {
         'id': '${cam.channel}',
@@ -159,18 +151,6 @@ class GatewayClient {
     DateTime start,
     DateTime end,
   ) async {
-    if (s.demoMode) {
-      return [
-        RecordingSegment(
-          startTime: start,
-          endTime: start.add(const Duration(minutes: 30)),
-          playbackUri:
-              'rtsp://127.0.0.1:554/Streaming/tracks/${cam.channel * 100 + 1}/?demo=1',
-          trackId: cam.channel * 100 + 1,
-          codecType: 'H.264',
-        ),
-      ];
-    }
     final trackId = cam.channel * 100 + 1;
     final payload = jsonEncode({
       'CMSearchDescription': {
@@ -228,7 +208,6 @@ class GatewayClient {
 
   /// `DELETE /ISAPI/Event/notification/unSubscribeDeviceMgmt/<ID>?format=json`
   Future<void> unsubscribeAlarms(int subscriptionId) async {
-    if (s.demoMode) return;
     try {
       await _http.request(
         'DELETE',
@@ -252,34 +231,3 @@ class GatewayClient {
     );
   }
 }
-
-const _demoCameras = [
-  Camera(
-    id: 'demo-1-1',
-    devIndex: '2cd6716d-767f-4756-ac55-50276a5e3b4a',
-    name: 'Front Door (Demo)',
-    model: 'DS-2CD2125FWD-IS',
-    channel: 1,
-  ),
-  Camera(
-    id: 'demo-2-1',
-    devIndex: '2cd6716d-767f-4756-ac55-50276a5e3b4b',
-    name: 'Parking Lot (Demo)',
-    model: 'DS-7608NI-I2',
-    channel: 1,
-  ),
-  Camera(
-    id: 'demo-3-1',
-    devIndex: '2cd6716d-767f-4756-ac55-50276a5e3b4c',
-    name: 'Warehouse (Demo)',
-    model: 'DS-2DF7225IX-AEL',
-    channel: 1,
-  ),
-  Camera(
-    id: 'demo-4-1',
-    devIndex: '2cd6716d-767f-4756-ac55-50276a5e3b4d',
-    name: 'Main Gate (Demo)',
-    model: 'DS-2CD2125FWD-IS',
-    channel: 1,
-  ),
-];

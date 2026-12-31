@@ -102,9 +102,6 @@ class HikPartnerProClient {
 
   /// `POST /api/hpcgw/v1/site/search`
   Future<List<HikArea>> fetchSites() async {
-    if (s.demoMode) {
-      return const [HikArea(id: 'demo-site-1', name: 'Main Site (Demo)')];
-    }
     final body = await _post('/api/hpcgw/v1/site/search', {
       'search': '',
       'page': 0,
@@ -123,17 +120,6 @@ class HikPartnerProClient {
 
   /// `POST /api/hpcgw/v1/device/list`
   Future<List<HikDevice>> fetchDevices() async {
-    if (s.demoMode) {
-      return const [
-        HikDevice(
-          id: 'hpp-demo-1',
-          name: 'Office NVR (HPP Demo)',
-          serialNo: 'Q01728482',
-          model: 'DS-7608NI-I2',
-          online: true,
-        ),
-      ];
-    }
     final body = await _post('/api/hpcgw/v1/device/list', {
       'page': 1,
       'pageSize': 100,
@@ -159,9 +145,6 @@ class HikPartnerProClient {
     required String verifyCode,
     required String siteId,
   }) async {
-    if (s.demoMode) {
-      return (ok: true, message: 'Demo Mode: Device $serialNo added (simulated)');
-    }
     if (siteId.isEmpty) {
       return (ok: false, message: 'Please select a Site first');
     }
@@ -188,26 +171,11 @@ class HikPartnerProClient {
 
   /// `POST /api/hpcgw/v1/device/delete`
   Future<void> deleteDevice(String deviceId) async {
-    if (s.demoMode) return;
     await _post('/api/hpcgw/v1/device/delete', {'id': deviceId});
   }
 
   /// `POST /api/hpcgw/v1/device/camera/list` for each device
   Future<List<Camera>> fetchCameras() async {
-    if (s.demoMode) {
-      return [
-        const Camera(
-          id: 'hpp-demo-cam-1',
-          devIndex: 'hpp-demo-1',
-          deviceSerial: 'Q01728482',
-          name: 'Front Door (HPP Demo)',
-          model: 'Q01728482',
-          protocolType: 'hpp',
-          channel: 1,
-        ),
-        ...s.manualCameras,
-      ];
-    }
     final devs = await fetchDevices();
     final cams = <Camera>[];
     for (final d in devs) {
@@ -240,7 +208,6 @@ class HikPartnerProClient {
 
   /// `POST /api/hpcgw/v1/mq/subscribe`
   Future<void> subscribeAlarms() async {
-    if (s.demoMode) return;
     await _post('/api/hpcgw/v1/mq/subscribe', {
       'subType': 1,
       'subMode': 'all',
@@ -249,7 +216,6 @@ class HikPartnerProClient {
 
   /// `POST /api/hpcgw/v1/mq/messages` (20s long-polling) + `mq/offset`
   Future<List<AlarmEvent>> pullAlarmMessages() async {
-    if (s.demoMode) return const [];
     final body = await _post(
       '/api/hpcgw/v1/mq/messages',
       {},

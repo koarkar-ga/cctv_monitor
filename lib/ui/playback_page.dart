@@ -103,15 +103,6 @@ class _PlaybackPageState extends State<PlaybackPage> {
     final cam = _camera;
     if (cam == null) return;
     final s = widget.state.settings;
-    if (s.demoMode) {
-      setState(() {
-        _status = 'Demo Mode: Playback ${cam.name} '
-            '(${DateFormat('HH:mm:ss').format(start)} - ${DateFormat('HH:mm:ss').format(end)}). '
-            'Disable Demo Mode in Settings to stream real recordings.';
-        _isError = false;
-      });
-      return;
-    }
     setState(() {
       _status = 'Requesting playback stream…';
       _isError = false;
@@ -164,13 +155,6 @@ class _PlaybackPageState extends State<PlaybackPage> {
     final s = widget.state.settings;
     if (s.mode == ConnectionMode.hikConnectTeams || s.mode == ConnectionMode.hikPartnerPro) {
       await _playByTime(seg.startTime, seg.endTime, targetType: seg.targetType);
-      return;
-    }
-    if (s.demoMode) {
-      setState(() {
-        _status = 'Demo Mode: Segment ${DateFormat('HH:mm:ss').format(seg.startTime)}';
-        _isError = false;
-      });
       return;
     }
     _player.playBack(

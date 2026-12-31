@@ -90,12 +90,6 @@ class HikConnectClient {
 
   /// `POST /api/hccgw/resource/v1/areas/get`
   Future<List<HikArea>> fetchAreas() async {
-    if (s.demoMode) {
-      return const [
-        HikArea(id: 'demo-area-1', name: 'Headquarters (Demo)'),
-        HikArea(id: 'demo-area-2', name: 'Warehouse (Demo)'),
-      ];
-    }
     final body = await _post('/api/hccgw/resource/v1/areas/get', {
       'pageIndex': 1,
       'pageSize': 200,
@@ -113,24 +107,6 @@ class HikConnectClient {
 
   /// `POST /api/hccgw/resource/v1/devices/get`
   Future<List<HikDevice>> fetchDevices() async {
-    if (s.demoMode) {
-      return const [
-        HikDevice(
-          id: 'demo-dev-1',
-          name: 'Office NVR (Demo)',
-          serialNo: 'J88106219',
-          model: 'DS-7608NI-I2',
-          online: true,
-        ),
-        HikDevice(
-          id: 'demo-dev-2',
-          name: 'Front Gate IPC (Demo)',
-          serialNo: 'G81652987',
-          model: 'DS-2CD2125FWD-IS',
-          online: true,
-        ),
-      ];
-    }
     final body = await _post('/api/hccgw/resource/v1/devices/get', {
       'pageIndex': 1,
       'pageSize': 200,
@@ -160,13 +136,6 @@ class HikConnectClient {
     String streamSecretKey = '',
     String timeZoneId = '26',
   }) async {
-    if (s.demoMode) {
-      return (
-        ok: true,
-        message: 'Demo Mode: Device $serialNo added (simulated)',
-        deviceId: 'demo-$serialNo',
-      );
-    }
     final body = await _post('/api/hccgw/resource/v1/devices/add', {
       'deviceCategory': 'encodingDevice',
       'deviceInfo': {
@@ -207,7 +176,6 @@ class HikConnectClient {
 
   /// `POST /api/hccgw/resource/v1/devices/delete`
   Future<void> deleteDevice(String deviceId, {String category = 'encodingDevice'}) async {
-    if (s.demoMode) return;
     await _post('/api/hccgw/resource/v1/devices/delete', {
       'deviceID': [deviceId],
       'deviceCategory': category,
@@ -216,9 +184,6 @@ class HikConnectClient {
 
   /// `POST /api/hccgw/resource/v1/areas/cameras/get`
   Future<List<Camera>> fetchCameras() async {
-    if (s.demoMode) {
-      return [..._demoHctCameras, ...s.manualCameras];
-    }
     final body = await _post('/api/hccgw/resource/v1/areas/cameras/get', {
       'pageIndex': 1,
       'pageSize': 200,
@@ -270,9 +235,6 @@ class HikConnectClient {
     DateTime? startTime,
     DateTime? stopTime,
   }) async {
-    if (s.demoMode) {
-      return 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8';
-    }
     final payload = <String, dynamic>{
       'deviceSerial': cam.deviceSerial,
       'resourceId': cam.resourceId,
@@ -300,16 +262,6 @@ class HikConnectClient {
     DateTime end, {
     int targetType = 0, // 0=local device, 1=cloud
   }) async {
-    if (s.demoMode) {
-      return [
-        RecordingSegment(
-          startTime: start,
-          endTime: start.add(const Duration(minutes: 20)),
-          codecType: 'H.264 (HCT Demo)',
-          targetType: targetType,
-        ),
-      ];
-    }
     final body = await _post('/api/hccgw/video/v1/record/element/search', {
       'pageSize': 50,
       'pageIndex': 1,
@@ -335,7 +287,6 @@ class HikConnectClient {
 
   /// `POST /api/hccgw/alarm/v1/mq/subscribe`
   Future<void> subscribeAlarms() async {
-    if (s.demoMode) return;
     await _post('/api/hccgw/alarm/v1/mq/subscribe', {
       'subscribeType': 1,
       'subscribeMode': 0, // all alarm types
@@ -344,7 +295,6 @@ class HikConnectClient {
 
   /// `POST /api/hccgw/alarm/v1/mq/messages` + `complete`
   Future<List<AlarmEvent>> pullAlarmMessages() async {
-    if (s.demoMode) return const [];
     final body = await _post('/api/hccgw/alarm/v1/mq/messages', {
       'maxNumberPerTime': 100,
     });
@@ -366,36 +316,3 @@ class HikConnectClient {
     return out;
   }
 }
-
-const _demoHctCameras = [
-  Camera(
-    id: 'hct-demo-1',
-    resourceId: 'hct-demo-1',
-    devIndex: 'demo-dev-1',
-    deviceSerial: 'J88106219',
-    name: 'Front Door (Hik-Connect Demo)',
-    model: 'J88106219',
-    protocolType: 'hct',
-    channel: 1,
-  ),
-  Camera(
-    id: 'hct-demo-2',
-    resourceId: 'hct-demo-2',
-    devIndex: 'demo-dev-1',
-    deviceSerial: 'J88106219',
-    name: 'Parking Lot (Hik-Connect Demo)',
-    model: 'J88106219',
-    protocolType: 'hct',
-    channel: 2,
-  ),
-  Camera(
-    id: 'hct-demo-3',
-    resourceId: 'hct-demo-3',
-    devIndex: 'demo-dev-2',
-    deviceSerial: 'G81652987',
-    name: 'Warehouse (Hik-Connect Demo)',
-    model: 'G81652987',
-    protocolType: 'hct',
-    channel: 1,
-  ),
-];
