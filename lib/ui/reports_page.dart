@@ -1,11 +1,14 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 
 import '../models/models.dart';
 import '../services/app_state.dart';
+import '../services/ms_auth_service.dart';
 
 class _ReportRow {
   const _ReportRow(this.cells);
@@ -58,6 +61,28 @@ class _ReportsPageState extends State<ReportsPage> {
       await widget.state.refreshAll();
     } catch (_) {}
 
+    // Fetch last offline / channel error timestamps from M2S Dashboard
+    final healthMap = <String, String>{};
+    try {
+      final hRes = await http
+          .get(Uri.parse('${MsAuthService.m2sApiBase}/ccms/health-timestamps'))
+          .timeout(const Duration(seconds: 6));
+      if (hRes.statusCode == 200) {
+        final body = jsonDecode(utf8.decode(hRes.bodyBytes)) as Map<String, dynamic>;
+        if (body['health'] is Map) {
+          (body['health'] as Map).forEach((k, v) {
+            if (v is Map && v['lastOfflineAt'] != null) {
+              final dt = DateTime.tryParse('${v['lastOfflineAt']}')?.toLocal();
+              if (dt != null) {
+                healthMap['$k'] = DateFormat('yyyy-MM-dd HH:mm:ss').format(dt);
+              }
+            }
+          });
+        }
+      }
+    } catch (_) {}
+    final nowFmt = DateFormat('yyyy-MM-dd HH:mm:ss').format(DateTime.now());
+
     final devs = widget.state.devices;
     final cams = widget.state.cameras;
     final alerts = widget.state.alerts.events;
@@ -98,10 +123,18 @@ class _ReportsPageState extends State<ReportsPage> {
         out.add(_ReportRow([d.name, d.serialNo, d.model.isEmpty ? '-' : d.model, '$okCh / ${list.length}', 'ONLINE']));
       }
     } else if (_reportType == 'offline') {
-      cols = ['Device Name', 'Serial No', 'Model', 'Channels', 'Status'];
+      cols = ['Device Name', 'Serial No', 'Model', 'Channels', 'Last Offline Date & Time', 'Status'];
       for (final d in devs.where((x) => !x.online)) {
         final list = camsBySerial[d.serialNo] ?? const [];
-        out.add(_ReportRow([d.name, d.serialNo, d.model.isEmpty ? '-' : d.model, '${list.length}', 'OFFLINE']));
+        final lastOff = healthMap['dev:${d.serialNo}'] ?? nowFmt;
+        out.add(_ReportRow([
+          d.name,
+          d.serialNo,
+          d.model.isEmpty ? '-' : d.model,
+          '${list.length}',
+          lastOff,
+          'OFFLINE',
+        ]));
       }
     } else if (_reportType == 'hdd_error') {
       cols = ['Device Name', 'Serial No', 'Model', 'HDD Event', 'Time', 'Status'];
@@ -119,11 +152,19 @@ class _ReportsPageState extends State<ReportsPage> {
         }
       }
     } else if (_reportType == 'channel_error') {
-      cols = ['Device Name', 'Serial No', 'Channel', 'Camera Name', 'Status'];
+      cols = ['Device Name', 'Serial No', 'Channel', 'Camera Name', 'Last Error Date & Time', 'Status'];
       for (final d in devs) {
         final list = (camsBySerial[d.serialNo] ?? const []).where((c) => !c.online);
         for (final c in list) {
-          out.add(_ReportRow([d.name, d.serialNo, 'Ch ${c.channel}', c.name, 'OFFLINE / ERROR']));
+          final lastErr = healthMap['ch:${d.serialNo}:${c.channel}'] ?? nowFmt;
+          out.add(_ReportRow([
+            d.name,
+            d.serialNo,
+            'Ch ${c.channel}',
+            c.name,
+            lastErr,
+            'OFFLINE / ERROR',
+          ]));
         }
       }
     } else {

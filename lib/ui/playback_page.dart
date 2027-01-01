@@ -9,6 +9,7 @@ import '../services/hp_netsdk_service.dart';
 import 'camera_thumbnail.dart';
 import 'hp_native_player.dart';
 import 'js_decoder_player.dart';
+import 'playback_calendar_dialog.dart';
 import 'playback_timeline.dart';
 import 'safe_key_dialog.dart';
 
@@ -25,6 +26,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
 
   final _player = JsDecoderController();
   StreamSubscription<Map<String, dynamic>>? _hpEventSub;
+  String? _selectedDeviceSerial;
   Camera? _camera;
   DateTime _day = DateTime.now();
   TimeOfDay _from = const TimeOfDay(hour: 0, minute: 0);
@@ -104,6 +106,9 @@ class _PlaybackPageState extends State<PlaybackPage> {
     final r = widget.state.playbackRequest.value;
     if (r == null) return;
     setState(() {
+      _selectedDeviceSerial = r.camera.deviceSerial.isNotEmpty
+          ? r.camera.deviceSerial
+          : r.camera.devIndex;
       _camera = r.camera;
       _day = r.start;
       _from = TimeOfDay.fromDateTime(r.start);
@@ -439,7 +444,31 @@ class _PlaybackPageState extends State<PlaybackPage> {
     return ListenableBuilder(
       listenable: widget.state,
       builder: (_, _) {
-        final cams = widget.state.cameras;
+        final allCams = widget.state.cameras;
+        final devices = widget.state.devices;
+        // Build device list (either from state.devices or inferred from cameras)
+        final devMap = <String, String>{};
+        for (final d in devices) {
+          final k = d.serialNo.isNotEmpty ? d.serialNo : d.id;
+          devMap[k] = d.name.isNotEmpty ? d.name : k;
+        }
+        for (final c in allCams) {
+          final k = c.deviceSerial.isNotEmpty ? c.deviceSerial : c.devIndex;
+          devMap.putIfAbsent(k, () => k);
+        }
+        final activeDevKey =
+            (_selectedDeviceSerial != null && devMap.containsKey(_selectedDeviceSerial))
+                ? _selectedDeviceSerial
+                : (_camera != null
+                    ? (_camera!.deviceSerial.isNotEmpty ? _camera!.deviceSerial : _camera!.devIndex)
+                    : null);
+        final cams = activeDevKey == null
+            ? allCams
+            : allCams
+                .where((c) =>
+                    c.deviceSerial == activeDevKey || c.devIndex == activeDevKey)
+                .toList()
+          ..sort((a, b) => a.channel.compareTo(b.channel));
         final minSec = (_from.hour * 3600 + _from.minute * 60).toDouble();
         final maxSec = (_to.hour * 3600 + _to.minute * 60 + 59).toDouble().clamp(minSec + 60, 86399.0);
         final sliderVal = _seekSeconds.clamp(minSec, maxSec);
@@ -479,9 +508,44 @@ class _PlaybackPageState extends State<PlaybackPage> {
                 runSpacing: 8,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
+                  // Device Selector (renamed M2S Device Names)
+                  DropdownButton<String>(
+                    value: devMap.containsKey(activeDevKey) ? activeDevKey : null,
+                    hint: const Text('Select device'),
+                    items: [
+                      for (final e in devMap.entries)
+                        DropdownMenuItem(
+                          value: e.key,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.router_outlined, size: 15, color: Colors.white60),
+                              const SizedBox(width: 6),
+                              ConstrainedBox(
+                                constraints: const BoxConstraints(maxWidth: 180),
+                                child: Text(e.value, overflow: TextOverflow.ellipsis),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                    onChanged: (devKey) {
+                      if (devKey == null) return;
+                      final devCams = allCams
+                          .where((c) => c.deviceSerial == devKey || c.devIndex == devKey)
+                          .toList()
+                        ..sort((a, b) => a.channel.compareTo(b.channel));
+                      setState(() {
+                        _selectedDeviceSerial = devKey;
+                        _camera = devCams.isNotEmpty ? devCams.first : null;
+                        _segments = [];
+                      });
+                      if (_camera != null) _search();
+                    },
+                  ),
                   DropdownButton<String>(
                     value: cams.any((c) => c.id == _camera?.id) ? _camera!.id : null,
-                    hint: const Text('Select camera'),
+                    hint: const Text('Select channel'),
                     itemHeight: 48,
                     items: [
                       for (final c in cams)
@@ -498,7 +562,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
                               ),
                               const SizedBox(width: 8),
                               ConstrainedBox(
-                                constraints: const BoxConstraints(maxWidth: 160),
+                                constraints: const BoxConstraints(maxWidth: 150),
                                 child: Text(
                                   c.name,
                                   overflow: TextOverflow.ellipsis,
@@ -517,14 +581,14 @@ class _PlaybackPageState extends State<PlaybackPage> {
                     },
                   ),
                   OutlinedButton.icon(
-                    icon: const Icon(Icons.calendar_today, size: 16),
+                    icon: const Icon(Icons.calendar_month, size: 16, color: Color(0xFF22C55E)),
                     label: Text(DateFormat('yyyy-MM-dd').format(_day)),
                     onPressed: () async {
-                      final d = await showDatePicker(
+                      final d = await showPlaybackCalendarDialog(
                         context: context,
+                        state: widget.state,
+                        camera: _camera,
                         initialDate: _day,
-                        firstDate: DateTime(2015),
-                        lastDate: DateTime.now(),
                       );
                       if (d != null) {
                         setState(() {

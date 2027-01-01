@@ -467,6 +467,20 @@ class _LivePageState extends State<LivePage> {
                           ),
                         ),
                       ),
+                    if (_slotCameras[_fullscreenSlot] != null &&
+                        (state.auth.isAdmin || (state.auth.currentUser?.canPlayback ?? true))) ...[
+                      FilledButton.icon(
+                        icon: const Icon(Icons.history, size: 16),
+                        label: const Text('Playback'),
+                        onPressed: () {
+                          final cam = _slotCameras[_fullscreenSlot]!;
+                          setState(() => _fullscreenSlot = null);
+                          state.hpNetSdk.hideAllSlots();
+                          state.openCameraPlayback(cam);
+                        },
+                      ),
+                      const SizedBox(width: 8),
+                    ],
                     FilledButton.tonalIcon(
                       icon: const Icon(Icons.fullscreen_exit, size: 16),
                       label: const Text('Exit Fullscreen'),
