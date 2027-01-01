@@ -238,11 +238,18 @@ class HpNetSdkService {
     return _channel.invokeMethod<String>('capture', {'slotId': slotId});
   }
 
-  Future<bool> zoomPlayback(int slotId, double factor) async {
+  Future<bool> zoomPlayback(
+    int slotId,
+    double factor, {
+    double cx = 0.5,
+    double cy = 0.5,
+  }) async {
     if (!isSupported) return false;
     return (await _channel.invokeMethod<bool>('zoomPlayback', {
           'slotId': slotId,
           'factor': factor,
+          'cx': cx,
+          'cy': cy,
         })) ??
         false;
   }

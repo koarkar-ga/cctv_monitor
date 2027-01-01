@@ -1,7 +1,9 @@
 #include "hp_netsdk_bridge.h"
 
 #include <flutter/standard_method_codec.h>
+#include <windowsx.h>
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
@@ -165,6 +167,33 @@ LRESULT CALLBACK HpNetSdkBridge::SlotWndProc(HWND hwnd, UINT msg,
   if (msg == WM_ERASEBKGND) {
     // Prevent GDI background erase flicker between decoded video frames
     return 1;
+  }
+  if (msg == WM_MOUSEWHEEL) {
+    auto* self = reinterpret_cast<HpNetSdkBridge*>(
+        GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    int slot_id = static_cast<int>(
+        reinterpret_cast<intptr_t>(GetPropW(hwnd, kPropSlotId)));
+    if (self && self->channel_) {
+      short wheel_delta = GET_WHEEL_DELTA_WPARAM(wparam);
+      POINT pt{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
+      ScreenToClient(hwnd, &pt);
+      RECT rc{};
+      GetClientRect(hwnd, &rc);
+      double w = static_cast<double>((std::max)(1L, rc.right - rc.left));
+      double h = static_cast<double>((std::max)(1L, rc.bottom - rc.top));
+      double nx = (std::max)(0.0, (std::min)(1.0, static_cast<double>(pt.x) / w));
+      double ny = (std::max)(0.0, (std::min)(1.0, static_cast<double>(pt.y) / h));
+      flutter::EncodableMap ev;
+      ev[flutter::EncodableValue("type")] = flutter::EncodableValue("slotWheelZoom");
+      ev[flutter::EncodableValue("slotId")] = flutter::EncodableValue(slot_id);
+      ev[flutter::EncodableValue("delta")] =
+          flutter::EncodableValue(wheel_delta > 0 ? 1 : -1);
+      ev[flutter::EncodableValue("nx")] = flutter::EncodableValue(nx);
+      ev[flutter::EncodableValue("ny")] = flutter::EncodableValue(ny);
+      self->channel_->InvokeMethod("onNativeEvent",
+                                   std::make_unique<flutter::EncodableValue>(ev));
+    }
+    return 0;
   }
   if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK) {
     auto* self = reinterpret_cast<HpNetSdkBridge*>(
@@ -671,6 +700,8 @@ void HpNetSdkBridge::HandleMethodCall(
   if (method == "zoomPlayback") {
     const int slot_id = GetIntArg(args, "slotId", 100);
     const double factor = GetDoubleArg(args, "factor", 1.0);
+    const double cx = (std::max)(0.0, (std::min)(1.0, GetDoubleArg(args, "cx", 0.5)));
+    const double cy = (std::max)(0.0, (std::min)(1.0, GetDoubleArg(args, "cy", 0.5)));
     int handle = -1;
     {
       std::lock_guard<std::mutex> lock(mutex_);
@@ -694,11 +725,15 @@ void HpNetSdkBridge::HandleMethodCall(
     }
     const double sub_w = static_cast<double>(w) / factor;
     const double sub_h = static_cast<double>(h) / factor;
+    double left = (cx * static_cast<double>(w)) - (sub_w / 2.0);
+    double top = (cy * static_cast<double>(h)) - (sub_h / 2.0);
+    left = (std::max)(0.0, (std::min)(static_cast<double>(w) - sub_w, left));
+    top = (std::max)(0.0, (std::min)(static_cast<double>(h) - sub_h, top));
     HPNet_RECT rect{};
-    rect.left = static_cast<unsigned long>((w - sub_w) / 2.0);
-    rect.top = static_cast<unsigned long>((h - sub_h) / 2.0);
-    rect.right = static_cast<unsigned long>(rect.left + sub_w);
-    rect.bottom = static_cast<unsigned long>(rect.top + sub_h);
+    rect.left = static_cast<unsigned long>(left);
+    rect.top = static_cast<unsigned long>(top);
+    rect.right = static_cast<unsigned long>(left + sub_w);
+    rect.bottom = static_cast<unsigned long>(top + sub_h);
     bool ok = HPNet_PlayBackZoomIn(handle, 0, nullptr, &rect, true);
     result->Success(flutter::EncodableValue(ok));
     return;

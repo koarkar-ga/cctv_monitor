@@ -41,8 +41,12 @@ class _PlaybackPageState extends State<PlaybackPage> {
   bool _isPlaying = false;
   bool _paused = false;
   bool _isFullscreen = false;
-  int _speed = 1; // -2 (0.5x), 1, 2, 4, 8
-  double _zoom = 1.0; // 1.0, 2.0, 4.0
+  static const List<int> _speedSteps = [1, 2, 4, 8];
+  static const List<double> _zoomSteps = [1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0];
+  int _speed = 1; // 1, 2, 4, 8 (click-toggle)
+  double _zoom = 1.0; // scroll zoom 1.0x..8.0x around cursor
+  double _zoomCx = 0.5;
+  double _zoomCy = 0.5;
   String _status = 'Select camera and time range to search or play';
   bool _isError = false;
 
@@ -60,6 +64,13 @@ class _PlaybackPageState extends State<PlaybackPage> {
       final slotId = (ev['slotId'] as num?)?.toInt();
       if (type == 'slotDoubleClick' && slotId == _pbSlotId) {
         setState(() => _isFullscreen = !_isFullscreen);
+        return;
+      }
+      if (type == 'slotWheelZoom' && slotId == _pbSlotId) {
+        final delta = (ev['delta'] as num?)?.toInt() ?? 0;
+        final nx = (ev['nx'] as num?)?.toDouble() ?? 0.5;
+        final ny = (ev['ny'] as num?)?.toDouble() ?? 0.5;
+        _stepScrollZoom(delta, nx, ny);
         return;
       }
       if (ev['mode'] != 'playback') return;
@@ -102,6 +113,37 @@ class _PlaybackPageState extends State<PlaybackPage> {
     widget.state.playbackRequest.value = null;
     _search();
     _playByTime(r.start, r.end);
+  }
+
+  void _cyclePlaybackSpeed() {
+    final idx = _speedSteps.indexOf(_speed);
+    final next = _speedSteps[(idx + 1) % _speedSteps.length];
+    setState(() {
+      _speed = next;
+      _status = 'Playback speed: $next×';
+    });
+    if (_useHpNative) {
+      widget.state.hpNetSdk.setPlaybackSpeed(_pbSlotId, next);
+    } else if (next > 1) {
+      _player.fast(0);
+    }
+  }
+
+  void _stepScrollZoom(int delta, double cx, double cy) {
+    if (!_isPlaying || !_useHpNative || delta == 0) return;
+    var idx = _zoomSteps.indexWhere((z) => (z - _zoom).abs() < 0.05);
+    if (idx < 0) idx = 0;
+    final nextIdx = (idx + (delta > 0 ? 1 : -1)).clamp(0, _zoomSteps.length - 1);
+    final nextZoom = _zoomSteps[nextIdx];
+    setState(() {
+      _zoom = nextZoom;
+      _zoomCx = nextZoom <= 1.0 ? 0.5 : cx.clamp(0.0, 1.0);
+      _zoomCy = nextZoom <= 1.0 ? 0.5 : cy.clamp(0.0, 1.0);
+      _status = nextZoom <= 1.0
+          ? 'Zoom reset (1.0×)'
+          : 'Zoom ${nextZoom.toStringAsFixed(1)}× (Scroll mouse wheel to Zoom In / Out)';
+    });
+    widget.state.hpNetSdk.zoomPlayback(_pbSlotId, nextZoom, cx: _zoomCx, cy: _zoomCy);
   }
 
   DateTime _at(TimeOfDay t) => DateTime(_day.year, _day.month, _day.day, t.hour, t.minute);
@@ -577,43 +619,43 @@ class _PlaybackPageState extends State<PlaybackPage> {
                       });
                     },
                   ),
-                  // Forward Speed selector
-                  DropdownButton<int>(
-                    value: _speed,
-                    underline: const SizedBox.shrink(),
-                    items: const [
-                      DropdownMenuItem(value: -2, child: Text('0.5×')),
-                      DropdownMenuItem(value: 1, child: Text('1×')),
-                      DropdownMenuItem(value: 2, child: Text('2×')),
-                      DropdownMenuItem(value: 4, child: Text('4×')),
-                      DropdownMenuItem(value: 8, child: Text('8×')),
-                    ],
-                    onChanged: (v) {
-                      if (v == null) return;
-                      setState(() => _speed = v);
-                      if (_useHpNative) {
-                        widget.state.hpNetSdk.setPlaybackSpeed(_pbSlotId, v);
-                      } else if (v > 1) {
-                        _player.fast(0);
-                      } else if (v < 0) {
-                        _player.slow(0);
-                      }
-                    },
+                  // Forward Speed click-toggle (1x -> 2x -> 4x -> 8x -> 1x)
+                  FilledButton.tonalIcon(
+                    style: _speed > 1
+                        ? FilledButton.styleFrom(
+                            backgroundColor: const Color(0xFF1E88E5).withValues(alpha: 0.28),
+                            foregroundColor: Colors.lightBlueAccent,
+                          )
+                        : null,
+                    icon: const Icon(Icons.fast_forward, size: 17),
+                    label: Text('$_speed×'),
+                    onPressed: _isPlaying ? _cyclePlaybackSpeed : null,
                   ),
-                  // Digital Zoom selector
+                  // Cursor Scroll Zoom indicator (scroll wheel on video to zoom in/out; click to reset)
                   if (_useHpNative)
-                    SegmentedButton<double>(
-                      segments: const [
-                        ButtonSegment(value: 1.0, label: Text('1×')),
-                        ButtonSegment(value: 2.0, label: Text('2×')),
-                        ButtonSegment(value: 4.0, label: Text('4×')),
-                      ],
-                      selected: {_zoom},
-                      onSelectionChanged: (v) {
-                        final factor = v.first;
-                        setState(() => _zoom = factor);
-                        widget.state.hpNetSdk.zoomPlayback(_pbSlotId, factor);
-                      },
+                    Tooltip(
+                      message: 'Scroll mouse wheel over video to Zoom In / Out at cursor (click to reset)',
+                      child: OutlinedButton.icon(
+                        icon: Icon(
+                          _zoom > 1.0 ? Icons.zoom_in : Icons.search,
+                          size: 16,
+                          color: _zoom > 1.0 ? Colors.lightGreenAccent : null,
+                        ),
+                        label: Text(
+                          _zoom > 1.0 ? 'Zoom ${_zoom.toStringAsFixed(1)}×' : 'Scroll Zoom 1×',
+                        ),
+                        onPressed: _zoom > 1.0
+                            ? () {
+                                setState(() {
+                                  _zoom = 1.0;
+                                  _zoomCx = 0.5;
+                                  _zoomCy = 0.5;
+                                  _status = 'Zoom reset (1.0×)';
+                                });
+                                widget.state.hpNetSdk.zoomPlayback(_pbSlotId, 1.0);
+                              }
+                            : null,
+                      ),
                     ),
                   // Cut & Download button with live percentage
                   FilledButton.tonalIcon(
