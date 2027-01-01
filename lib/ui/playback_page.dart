@@ -10,6 +10,7 @@ import 'camera_thumbnail.dart';
 import 'hp_native_player.dart';
 import 'js_decoder_player.dart';
 import 'playback_timeline.dart';
+import 'safe_key_dialog.dart';
 
 class PlaybackPage extends StatefulWidget {
   const PlaybackPage({super.key, required this.state});
@@ -136,7 +137,12 @@ class _PlaybackPageState extends State<PlaybackPage> {
     }
   }
 
-  Future<void> _playByTime(DateTime start, DateTime end, {int targetType = 0}) async {
+  Future<void> _playByTime(
+    DateTime start,
+    DateTime end, {
+    int targetType = 0,
+    bool allowKeyPrompt = true,
+  }) async {
     final cam = _camera;
     if (cam == null) return;
     final s = widget.state.settings;
@@ -160,7 +166,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
           channelNo: cam.channel,
           start: start,
           end: end,
-          safeKey: s.hppSafeKey,
+          safeKey: s.safeKeyForDevice(cam.deviceSerial),
         );
         _isPlaying = true;
         _paused = false;
@@ -198,6 +204,19 @@ class _PlaybackPageState extends State<PlaybackPage> {
       }
       setState(() => _status = 'Playing ${cam.name} from ${DateFormat('HH:mm:ss').format(start)}');
     } catch (e) {
+      if (mounted && allowKeyPrompt && isSafeKeyError(e) && cam.deviceSerial.isNotEmpty) {
+        final newKey = await showDeviceSafeKeyDialog(
+          context: context,
+          state: widget.state,
+          deviceSerial: cam.deviceSerial,
+          deviceName: cam.name,
+          errorDetail: '$e',
+        );
+        if (mounted && newKey != null) {
+          await _playByTime(start, end, targetType: targetType, allowKeyPrompt: false);
+          return;
+        }
+      }
       setState(() {
         _isPlaying = false;
         _paused = false;
@@ -347,7 +366,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
         channelNo: cam.channel,
         start: cutStart,
         end: cutEnd,
-        safeKey: widget.state.settings.hppSafeKey,
+        safeKey: widget.state.settings.safeKeyForDevice(cam.deviceSerial),
       );
       _dlTimer?.cancel();
       if (mounted) {

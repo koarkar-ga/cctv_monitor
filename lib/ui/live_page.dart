@@ -9,6 +9,7 @@ import '../services/hp_netsdk_service.dart';
 import 'camera_thumbnail.dart';
 import 'hp_native_player.dart';
 import 'js_decoder_player.dart';
+import 'safe_key_dialog.dart';
 
 class _DeviceNode {
   _DeviceNode({
@@ -229,7 +230,7 @@ class _LivePageState extends State<LivePage> {
         deviceSerial: cam.deviceSerial,
         channelNo: cam.channel,
         streamType: s.streamType == 'main' ? 0 : 1,
-        safeKey: s.hppSafeKey,
+        safeKey: s.safeKeyForDevice(cam.deviceSerial),
       );
       _slotLabels[slot] = '${cam.name} (Ch ${cam.channel})';
       _slotCameras[slot] = cam;
@@ -259,7 +260,7 @@ class _LivePageState extends State<LivePage> {
     }
   }
 
-  Future<void> _playCamera(Camera cam) async {
+  Future<void> _playCamera(Camera cam, {bool allowKeyPrompt = true}) async {
     setState(() {
       _activeCamera = cam;
       _status = 'Requesting live stream for ${cam.name}…';
@@ -274,6 +275,19 @@ class _LivePageState extends State<LivePage> {
         });
       }
     } catch (e) {
+      if (mounted && allowKeyPrompt && isSafeKeyError(e) && cam.deviceSerial.isNotEmpty) {
+        final newKey = await showDeviceSafeKeyDialog(
+          context: context,
+          state: widget.state,
+          deviceSerial: cam.deviceSerial,
+          deviceName: cam.name,
+          errorDetail: '$e',
+        );
+        if (mounted && newKey != null) {
+          await _playCamera(cam, allowKeyPrompt: false);
+          return;
+        }
+      }
       if (mounted) {
         setState(() {
           _status = 'Failed to start ${cam.name}: $e';
@@ -314,7 +328,7 @@ class _LivePageState extends State<LivePage> {
     await _playCurrentPage();
   }
 
-  Future<void> _playCurrentPage() async {
+  Future<void> _playCurrentPage({bool allowKeyPrompt = true}) async {
     if (_pagedCameras.isEmpty) return;
     final startIdx = _currentPage * _channelLayout;
     final endIdx = math.min(startIdx + _channelLayout, _pagedCameras.length);
@@ -355,6 +369,27 @@ class _LivePageState extends State<LivePage> {
         await Future<void>.delayed(const Duration(milliseconds: 120));
       } catch (e) {
         lastErr = '$e';
+      }
+    }
+
+    if (mounted &&
+        started == 0 &&
+        lastErr != null &&
+        allowKeyPrompt &&
+        isSafeKeyError(lastErr) &&
+        slice.isNotEmpty &&
+        slice.first.deviceSerial.isNotEmpty) {
+      setState(() => _playingBatch = false);
+      final newKey = await showDeviceSafeKeyDialog(
+        context: context,
+        state: widget.state,
+        deviceSerial: slice.first.deviceSerial,
+        deviceName: _pagedDeviceName,
+        errorDetail: lastErr,
+      );
+      if (mounted && newKey != null) {
+        await _playCurrentPage(allowKeyPrompt: false);
+        return;
       }
     }
 

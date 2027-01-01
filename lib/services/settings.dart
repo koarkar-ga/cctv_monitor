@@ -32,8 +32,35 @@ class AppSettings extends ChangeNotifier {
       'https://itstorage.sgp1.digitaloceanspaces.com/hik-tpp-monitor/latest.json';
   bool autoCheckUpdates = true;
   Map<String, String> deviceAliases = {};
+  Map<String, String> deviceSafeKeys = {};
   Map<String, String> cameraThumbnails = {};
   List<Camera> manualCameras = [];
+
+  /// Returns the saved Stream Key / Verification Code for a specific device serial,
+  /// falling back to the global `hppSafeKey` if not set per-device.
+  String safeKeyForDevice(String deviceSerial) {
+    final serial = deviceSerial.trim();
+    if (serial.isNotEmpty) {
+      final perDev = deviceSafeKeys[serial];
+      if (perDev != null && perDev.trim().isNotEmpty) {
+        return perDev.trim();
+      }
+    }
+    return hppSafeKey.trim();
+  }
+
+  Future<void> setDeviceSafeKey(String deviceSerial, String key) async {
+    final serial = deviceSerial.trim();
+    if (serial.isEmpty) return;
+    final trimmed = key.trim();
+    if (trimmed.isEmpty) {
+      deviceSafeKeys.remove(serial);
+    } else {
+      deviceSafeKeys[serial] = trimmed;
+    }
+    notifyListeners();
+    await save();
+  }
 
   Future<void> load() async {
     final p = await SharedPreferences.getInstance();
@@ -67,6 +94,14 @@ class AppSettings extends ChangeNotifier {
     if (rawAliases != null) {
       deviceAliases = (jsonDecode(rawAliases) as Map<String, dynamic>)
           .map((k, v) => MapEntry(k, '$v'));
+    }
+
+    final rawSafeKeys = p.getString('deviceSafeKeys');
+    if (rawSafeKeys != null) {
+      try {
+        deviceSafeKeys = (jsonDecode(rawSafeKeys) as Map<String, dynamic>)
+            .map((k, v) => MapEntry(k, '$v'));
+      } catch (_) {}
     }
 
     final rawThumbs = p.getString('cameraThumbnails');
@@ -113,6 +148,7 @@ class AppSettings extends ChangeNotifier {
     await p.setString('updateManifestUrl', updateManifestUrl);
     await p.setBool('autoCheckUpdates', autoCheckUpdates);
     await p.setString('deviceAliases', jsonEncode(deviceAliases));
+    await p.setString('deviceSafeKeys', jsonEncode(deviceSafeKeys));
     await p.setString('cameraThumbnails', jsonEncode(cameraThumbnails));
     await p.setString(
       'manualCameras',

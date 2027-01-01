@@ -117,7 +117,13 @@ class _DevicesPageState extends State<DevicesPage> {
           ),
         );
       }
-      if (res.ok) await widget.state.refreshAll();
+      if (res.ok) {
+        await widget.state.settings.setDeviceSafeKey(
+          serial.text.trim(),
+          verifyCode.text.trim(),
+        );
+        await widget.state.refreshAll();
+      }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -131,6 +137,9 @@ class _DevicesPageState extends State<DevicesPage> {
 
   Future<void> _editDevice(HikDevice d) async {
     final nameCtrl = TextEditingController(text: d.name);
+    final safeKeyCtrl = TextEditingController(
+      text: widget.state.settings.deviceSafeKeys[d.serialNo] ?? '',
+    );
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -151,6 +160,16 @@ class _DevicesPageState extends State<DevicesPage> {
                   border: OutlineInputBorder(),
                 ),
               ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: safeKeyCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Stream Key / Verification Code (per-device)',
+                  hintText: '6-char verification code (optional)',
+                  border: OutlineInputBorder(),
+                  prefixIcon: Icon(Icons.vpn_key_outlined, size: 18),
+                ),
+              ),
             ],
           ),
         ),
@@ -163,6 +182,7 @@ class _DevicesPageState extends State<DevicesPage> {
     if (ok != true || nameCtrl.text.trim().isEmpty) return;
     setState(() => _busy = true);
     try {
+      await widget.state.settings.setDeviceSafeKey(d.serialNo, safeKeyCtrl.text.trim());
       if (widget.state.settings.mode == ConnectionMode.hikPartnerPro) {
         await widget.state.hpp.editDevice(
           deviceId: d.id,
