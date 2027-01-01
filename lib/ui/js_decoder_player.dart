@@ -65,6 +65,10 @@ class JsDecoderController {
   void stop([int? wndIndex]) =>
       _run(wndIndex == null ? 'window.hikPlayer.stop();' : 'window.hikPlayer.stop($wndIndex);');
   void stopAll() => _run('window.hikPlayer.stopAll();');
+  void pause([int wndIndex = 0]) =>
+      _run('window.hikPlayer.pause ? window.hikPlayer.pause($wndIndex) : window.hikPlayer.stop($wndIndex);');
+  void resume([int wndIndex = 0]) =>
+      _run('window.hikPlayer.resume ? window.hikPlayer.resume($wndIndex) : null;');
   void fast([int wndIndex = 0]) => _run('window.hikPlayer.fast($wndIndex);');
   void slow([int wndIndex = 0]) => _run('window.hikPlayer.slow($wndIndex);');
   void openSound([int wndIndex = 0]) => _run('window.hikPlayer.openSound($wndIndex);');

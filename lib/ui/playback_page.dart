@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import '../models/models.dart';
 import '../services/app_state.dart';
 import '../services/hp_netsdk_service.dart';
+import 'camera_thumbnail.dart';
 import 'hp_native_player.dart';
 import 'js_decoder_player.dart';
 
@@ -31,6 +32,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
   bool _searching = false;
   bool _downloading = false;
   bool _audioOn = false;
+  bool _isPlaying = false;
   bool _paused = false;
   int _speed = 1; // -2 (0.5x), 1, 2, 4, 8
   double _zoom = 1.0; // 1.0, 2.0, 4.0
@@ -136,9 +138,20 @@ class _PlaybackPageState extends State<PlaybackPage> {
           end: end,
           safeKey: s.hppSafeKey,
         );
+        _isPlaying = true;
         _paused = false;
         _speed = 1;
         _zoom = 1.0;
+        // Capture a thumbnail frame once playback decodes
+        Future<void>.delayed(const Duration(milliseconds: 2500), () async {
+          if (!mounted || !_isPlaying || _camera?.id != cam.id) return;
+          try {
+            final path = await widget.state.hpNetSdk.capture(_pbSlotId);
+            if (mounted && path != null && path.isNotEmpty) {
+              await widget.state.saveCameraThumbnail(cam, path);
+            }
+          } catch (_) {}
+        });
       } else if (s.mode == ConnectionMode.hikConnectTeams) {
         final hlsUrl = await widget.state.hct.getHlsUrl(
           cam,
@@ -147,6 +160,8 @@ class _PlaybackPageState extends State<PlaybackPage> {
           stopTime: end,
         );
         _player.playHls(url: hlsUrl, label: '${cam.name} (Playback)', wndIndex: 0);
+        _isPlaying = true;
+        _paused = false;
       } else {
         final url = await widget.state.gateway.getPlaybackStreamUrl(cam, start, end);
         _player.playBack(
@@ -154,10 +169,14 @@ class _PlaybackPageState extends State<PlaybackPage> {
           rtspUrl: url,
           auth: '${s.username}:${s.password}',
         );
+        _isPlaying = true;
+        _paused = false;
       }
       setState(() => _status = 'Playing ${cam.name} from ${DateFormat('HH:mm:ss').format(start)}');
     } catch (e) {
       setState(() {
+        _isPlaying = false;
+        _paused = false;
         _status = 'Playback error: $e';
         _isError = true;
       });
@@ -322,8 +341,31 @@ class _PlaybackPageState extends State<PlaybackPage> {
                   DropdownButton<String>(
                     value: cams.any((c) => c.id == _camera?.id) ? _camera!.id : null,
                     hint: const Text('Select camera'),
+                    itemHeight: 48,
                     items: [
-                      for (final c in cams) DropdownMenuItem(value: c.id, child: Text(c.name)),
+                      for (final c in cams)
+                        DropdownMenuItem(
+                          value: c.id,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              CameraThumbnail(
+                                camera: c,
+                                thumbnailSource: widget.state.thumbnailFor(c),
+                                width: 42,
+                                height: 26,
+                              ),
+                              const SizedBox(width: 8),
+                              ConstrainedBox(
+                                constraints: const BoxConstraints(maxWidth: 160),
+                                child: Text(
+                                  c.name,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                     ],
                     onChanged: (id) =>
                         setState(() => _camera = cams.firstWhere((c) => c.id == id)),
@@ -366,25 +408,48 @@ class _PlaybackPageState extends State<PlaybackPage> {
                     label: const Text('Search'),
                     onPressed: _camera == null || _searching ? null : _search,
                   ),
-                  FilledButton.icon(
-                    icon: const Icon(Icons.play_arrow),
-                    label: const Text('Play'),
-                    onPressed: _camera == null
-                        ? null
-                        : () => _playByTime(_fromSec(sliderVal), _at(_to)),
-                  ),
-                  if (_useHpNative)
-                    IconButton(
-                      tooltip: _paused ? 'Resume' : 'Pause',
-                      icon: Icon(_paused ? Icons.play_circle_outline : Icons.pause_circle_outline),
+                  // Single unified Play / Pause / Resume toggle button
+                  if (_isPlaying && !_paused)
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: Colors.amber.shade700,
+                        foregroundColor: Colors.black,
+                      ),
+                      icon: const Icon(Icons.pause),
+                      label: const Text('Pause'),
                       onPressed: () {
-                        setState(() => _paused = !_paused);
-                        if (_paused) {
+                        setState(() {
+                          _paused = true;
+                          _status = 'Paused ${_camera?.name ?? ''}';
+                        });
+                        if (_useHpNative) {
                           widget.state.hpNetSdk.pausePlayback(_pbSlotId);
                         } else {
-                          widget.state.hpNetSdk.resumePlayback(_pbSlotId);
+                          _player.pause(0);
                         }
                       },
+                    )
+                  else
+                    FilledButton.icon(
+                      icon: const Icon(Icons.play_arrow),
+                      label: Text(_isPlaying && _paused ? 'Resume' : 'Play'),
+                      onPressed: _camera == null
+                          ? null
+                          : () {
+                              if (_isPlaying && _paused) {
+                                setState(() {
+                                  _paused = false;
+                                  _status = 'Playing ${_camera?.name ?? ''}';
+                                });
+                                if (_useHpNative) {
+                                  widget.state.hpNetSdk.resumePlayback(_pbSlotId);
+                                } else {
+                                  _player.resume(0);
+                                }
+                              } else {
+                                _playByTime(_fromSec(sliderVal), _at(_to));
+                              }
+                            },
                     ),
                   IconButton(
                     tooltip: 'Stop',
@@ -395,6 +460,11 @@ class _PlaybackPageState extends State<PlaybackPage> {
                       } else {
                         _player.stop(0);
                       }
+                      setState(() {
+                        _isPlaying = false;
+                        _paused = false;
+                        _status = 'Stopped';
+                      });
                     },
                   ),
                   // Forward Speed selector
@@ -525,8 +595,9 @@ class _PlaybackPageState extends State<PlaybackPage> {
                             slotOffset: _pbSlotId,
                             slotLabels: {
                               if (_camera != null)
-                                _pbSlotId:
-                                    '${_camera!.name} (Playback · ${_fmtSec(sliderVal)})',
+                                _pbSlotId: _isPlaying
+                                    ? '${_camera!.name} (${_paused ? '⏸ PAUSED' : '● PLAYING'} · ${_fmtSec(sliderVal)})'
+                                    : '${_camera!.name} (Playback)',
                             },
                           )
                         : JsDecoderPlayer(

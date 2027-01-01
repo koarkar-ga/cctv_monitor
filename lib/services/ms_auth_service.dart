@@ -79,25 +79,29 @@ class MsAuthService extends ChangeNotifier {
       };
 
   Future<void> loadSession() async {
-    final p = await SharedPreferences.getInstance();
-    final raw = p.getString(_sessionKey);
-    if (raw != null && raw.isNotEmpty) {
-      try {
+    try {
+      final p = await SharedPreferences.getInstance();
+      final raw = p.getString(_sessionKey);
+      if (raw != null && raw.isNotEmpty) {
         currentUser = CctvUser.fromJson(jsonDecode(raw) as Map<String, dynamic>);
-      } catch (_) {
-        currentUser = null;
       }
+    } catch (_) {
+      currentUser = null;
     }
     notifyListeners();
   }
 
   Future<void> _saveSession(CctvUser? user) async {
     currentUser = user;
-    final p = await SharedPreferences.getInstance();
-    if (user == null) {
-      await p.remove(_sessionKey);
-    } else {
-      await p.setString(_sessionKey, jsonEncode(user.toJson()));
+    try {
+      final p = await SharedPreferences.getInstance();
+      if (user == null) {
+        await p.remove(_sessionKey);
+      } else {
+        await p.setString(_sessionKey, jsonEncode(user.toJson()));
+      }
+    } catch (_) {
+      // Continue in-memory if local preferences plugin is unavailable
     }
     notifyListeners();
   }

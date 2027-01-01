@@ -32,6 +32,7 @@ class AppSettings extends ChangeNotifier {
       'https://itstorage.sgp1.digitaloceanspaces.com/hik-tpp-monitor/latest.json';
   bool autoCheckUpdates = true;
   Map<String, String> deviceAliases = {};
+  Map<String, String> cameraThumbnails = {};
   List<Camera> manualCameras = [];
 
   Future<void> load() async {
@@ -66,6 +67,14 @@ class AppSettings extends ChangeNotifier {
     if (rawAliases != null) {
       deviceAliases = (jsonDecode(rawAliases) as Map<String, dynamic>)
           .map((k, v) => MapEntry(k, '$v'));
+    }
+
+    final rawThumbs = p.getString('cameraThumbnails');
+    if (rawThumbs != null) {
+      try {
+        cameraThumbnails = (jsonDecode(rawThumbs) as Map<String, dynamic>)
+            .map((k, v) => MapEntry(k, '$v'));
+      } catch (_) {}
     }
 
     final raw = p.getString('manualCameras');
@@ -104,6 +113,7 @@ class AppSettings extends ChangeNotifier {
     await p.setString('updateManifestUrl', updateManifestUrl);
     await p.setBool('autoCheckUpdates', autoCheckUpdates);
     await p.setString('deviceAliases', jsonEncode(deviceAliases));
+    await p.setString('cameraThumbnails', jsonEncode(cameraThumbnails));
     await p.setString(
       'manualCameras',
       jsonEncode(manualCameras.map((c) => c.toJson()).toList()),

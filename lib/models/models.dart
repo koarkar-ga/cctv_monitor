@@ -37,6 +37,7 @@ class Camera {
   final int channel;
   final bool online;
   final String customRtspUrl;
+  final String thumbnailUrl;
 
   const Camera({
     required this.id,
@@ -49,6 +50,7 @@ class Camera {
     this.channel = 1,
     this.online = true,
     this.customRtspUrl = '',
+    this.thumbnailUrl = '',
   });
 
   Map<String, dynamic> toJson() => {
@@ -62,6 +64,7 @@ class Camera {
         'channel': channel,
         'online': online,
         'customRtspUrl': customRtspUrl,
+        'thumbnailUrl': thumbnailUrl,
       };
 
   factory Camera.fromJson(Map<String, dynamic> j) => Camera(
@@ -75,6 +78,7 @@ class Camera {
         channel: int.tryParse('${j['channel'] ?? 1}') ?? 1,
         online: j['online'] == null ? true : '${j['online']}' != 'false',
         customRtspUrl: '${j['customRtspUrl'] ?? ''}',
+        thumbnailUrl: '${j['thumbnailUrl'] ?? ''}',
       );
 }
 

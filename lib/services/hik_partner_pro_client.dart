@@ -213,6 +213,7 @@ class HikPartnerProClient {
             protocolType: 'hpp',
             channel: ch,
             online: '${c['status'] ?? 1}' == '1',
+            thumbnailUrl: '${c['picUrl'] ?? c['coverUrl'] ?? c['cameraPicUrl'] ?? ''}',
           ));
         }
       } catch (_) {

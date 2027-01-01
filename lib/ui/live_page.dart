@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../models/models.dart';
 import '../services/app_state.dart';
 import '../services/hp_netsdk_service.dart';
+import 'camera_thumbnail.dart';
 import 'hp_native_player.dart';
 import 'js_decoder_player.dart';
 
@@ -40,7 +41,7 @@ class _LivePageState extends State<LivePage> {
   StreamSubscription<Map<String, dynamic>>? _hpEventSub;
   Timer? _bwTimer;
   int _lastRxBytes = 0;
-  double _kbps = 0;
+  final ValueNotifier<double> _kbpsNotifier = ValueNotifier<double>(0);
 
   String _query = '';
   int _channelLayout = 4; // 1 (1x1), 4 (2x2), 9 (3x3 max)
@@ -93,7 +94,7 @@ class _LivePageState extends State<LivePage> {
       if (!mounted) return;
       if (_lastRxBytes > 0 && rx >= _lastRxBytes) {
         final deltaBytes = rx - _lastRxBytes;
-        setState(() => _kbps = deltaBytes / 1024.0);
+        _kbpsNotifier.value = deltaBytes / 1024.0;
       }
       _lastRxBytes = rx;
     });
@@ -110,6 +111,7 @@ class _LivePageState extends State<LivePage> {
   @override
   void dispose() {
     _bwTimer?.cancel();
+    _kbpsNotifier.dispose();
     _hpEventSub?.cancel();
     _searchCtrl.dispose();
     super.dispose();
@@ -205,6 +207,17 @@ class _LivePageState extends State<LivePage> {
         safeKey: s.hppSafeKey,
       );
       _slotLabels[slot] = '${cam.name} (Ch ${cam.channel})';
+      // Capture a thumbnail frame once the stream decodes
+      Future<void>.delayed(const Duration(milliseconds: 2500), () async {
+        if (!mounted) return;
+        if (_slotLabels[slot] != '${cam.name} (Ch ${cam.channel})') return;
+        try {
+          final path = await widget.state.hpNetSdk.capture(slot);
+          if (mounted && path != null && path.isNotEmpty) {
+            await widget.state.saveCameraThumbnail(cam, path);
+          }
+        } catch (_) {}
+      });
     } else if (s.mode == ConnectionMode.hikConnectTeams) {
       final hlsUrl = await widget.state.hct.getHlsUrl(cam, type: '1');
       _player.playHls(url: hlsUrl, label: cam.name, wndIndex: slot);
@@ -352,12 +365,15 @@ class _LivePageState extends State<LivePage> {
                       style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
                   Chip(label: Text('Win #${_selectedWnd + 1}')),
                   if (HpNetSdkService.isSupported)
-                    Chip(
-                      avatar: const Icon(Icons.speed, size: 15, color: Colors.lightGreenAccent),
-                      label: Text(
-                        _formatBandwidth(_kbps),
-                        style: const TextStyle(
-                            fontSize: 12, fontFeatures: [FontFeature.tabularFigures()]),
+                    ValueListenableBuilder<double>(
+                      valueListenable: _kbpsNotifier,
+                      builder: (_, kbps, _) => Chip(
+                        avatar: const Icon(Icons.speed, size: 15, color: Colors.lightGreenAccent),
+                        label: Text(
+                          _formatBandwidth(kbps),
+                          style: const TextStyle(
+                              fontSize: 12, fontFeatures: [FontFeature.tabularFigures()]),
+                        ),
                       ),
                     ),
                   if (selectedDev != null && selectedDev.cameras.isNotEmpty)
@@ -605,12 +621,11 @@ class _LivePageState extends State<LivePage> {
                                               ListTile(
                                                 dense: true,
                                                 visualDensity: VisualDensity.compact,
-                                                leading: Icon(
-                                                  Icons.videocam,
-                                                  size: 16,
-                                                  color: c.online
-                                                      ? Colors.lightGreenAccent
-                                                      : Colors.grey,
+                                                contentPadding: const EdgeInsets.symmetric(
+                                                    horizontal: 8, vertical: 2),
+                                                leading: CameraThumbnail(
+                                                  camera: c,
+                                                  thumbnailSource: state.thumbnailFor(c),
                                                 ),
                                                 title: Text(
                                                   c.name,

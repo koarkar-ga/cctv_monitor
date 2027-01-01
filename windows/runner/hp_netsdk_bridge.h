@@ -32,8 +32,17 @@ class HpNetSdkBridge {
   std::string last_ak_;
   std::string last_sk_;
 
+  struct SlotRect {
+    int x = 0;
+    int y = 0;
+    int w = 0;
+    int h = 0;
+    bool visible = false;
+  };
+
   std::mutex mutex_;
   std::map<int, HWND> slot_hwnds_;
+  std::map<int, SlotRect> slot_rects_;
   std::map<int, int> live_handles_;
   std::map<int, int> playback_handles_;
 };

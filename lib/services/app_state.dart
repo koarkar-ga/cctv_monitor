@@ -49,6 +49,34 @@ class AppState extends ChangeNotifier {
     return _allCameras.where((c) => u.canAccessDevice(c.deviceSerial)).toList();
   }
 
+  /// Returns the best available thumbnail source (local cached snapshot path,
+  /// camera cloud URL, or latest alarm picture URL for this camera).
+  String? thumbnailFor(Camera cam) {
+    final cached = settings.cameraThumbnails[cam.id];
+    if (cached != null && cached.isNotEmpty) return cached;
+    if (cam.thumbnailUrl.isNotEmpty) return cam.thumbnailUrl;
+    for (final ev in alerts.events) {
+      if (ev.pictureUrl.isNotEmpty &&
+          ((ev.cameraId == cam.id) ||
+              (ev.deviceSerial.isNotEmpty &&
+                  ev.deviceSerial == cam.deviceSerial &&
+                  ev.channelId == cam.channel))) {
+        return ev.pictureUrl;
+      }
+    }
+    return null;
+  }
+
+  Future<void> saveCameraThumbnail(Camera cam, String path) async {
+    if (path.isEmpty) return;
+    if (settings.cameraThumbnails[cam.id] == path) return;
+    settings.cameraThumbnails[cam.id] = path;
+    notifyListeners();
+    try {
+      await settings.save();
+    } catch (_) {}
+  }
+
   bool _authAttached = false;
 
   void attachAuthListener() {

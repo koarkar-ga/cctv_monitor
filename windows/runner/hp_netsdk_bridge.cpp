@@ -313,12 +313,34 @@ void HpNetSdkBridge::HandleMethodCall(
                    playback_handles_.count(slot_id) > 0;
     }
     if (child) {
-      if (visible && is_playing && w > 0 && h > 0) {
-        SetWindowPos(child, HWND_TOP, x, y, w, h,
-                     SWP_NOACTIVATE | SWP_SHOWWINDOW);
-      } else {
-        SetWindowPos(child, HWND_TOP, x, y, w > 0 ? w : 1, h > 0 ? h : 1,
-                     SWP_NOACTIVATE | SWP_HIDEWINDOW);
+      const bool should_show = visible && is_playing && w > 0 && h > 0;
+      const int rw = should_show ? w : (w > 0 ? w : 1);
+      const int rh = should_show ? h : (h > 0 ? h : 1);
+      bool unchanged = false;
+      bool was_visible = IsWindowVisible(child) != FALSE;
+      {
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto rit = slot_rects_.find(slot_id);
+        if (rit != slot_rects_.end() &&
+            rit->second.x == x &&
+            rit->second.y == y &&
+            rit->second.w == rw &&
+            rit->second.h == rh &&
+            rit->second.visible == should_show &&
+            was_visible == should_show) {
+          unchanged = true;
+        } else {
+          slot_rects_[slot_id] = SlotRect{x, y, rw, rh, should_show};
+        }
+      }
+      if (!unchanged) {
+        if (should_show) {
+          UINT flags = SWP_NOACTIVATE | (was_visible ? SWP_NOZORDER : SWP_SHOWWINDOW);
+          SetWindowPos(child, HWND_TOP, x, y, rw, rh, flags);
+        } else if (was_visible) {
+          SetWindowPos(child, HWND_TOP, x, y, rw, rh,
+                       SWP_NOACTIVATE | SWP_NOZORDER | SWP_HIDEWINDOW);
+        }
       }
     }
     result->Success(flutter::EncodableValue(true));
@@ -327,6 +349,7 @@ void HpNetSdkBridge::HandleMethodCall(
 
   if (method == "hideAllSlots") {
     std::lock_guard<std::mutex> lock(mutex_);
+    slot_rects_.clear();
     for (auto& kv : slot_hwnds_) {
       if (kv.second && IsWindow(kv.second)) {
         ShowWindow(kv.second, SW_HIDE);

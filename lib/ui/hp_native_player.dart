@@ -32,6 +32,7 @@ class HpNativeVideoGrid extends StatefulWidget {
 
 class _HpNativeVideoGridState extends State<HpNativeVideoGrid> {
   final Map<int, GlobalKey> _cellKeys = {};
+  final Map<int, (int, int, int, int, bool)> _lastSentRects = {};
 
   GlobalKey _keyFor(int slotId) => _cellKeys.putIfAbsent(slotId, GlobalKey.new);
 
@@ -43,6 +44,7 @@ class _HpNativeVideoGridState extends State<HpNativeVideoGrid> {
 
   @override
   void dispose() {
+    _lastSentRects.clear();
     if (!kIsWeb && Platform.isWindows) {
       widget.sdk.hideAllSlots();
     }
@@ -57,6 +59,9 @@ class _HpNativeVideoGridState extends State<HpNativeVideoGrid> {
     for (var i = 0; i < maxSlots; i++) {
       final slotId = widget.slotOffset + i;
       if (i >= count) {
+        const hidden = (0, 0, 0, 0, false);
+        if (_lastSentRects[slotId] == hidden) continue;
+        _lastSentRects[slotId] = hidden;
         widget.sdk.updateSlotRect(
           slotId: slotId,
           x: 0,
@@ -72,12 +77,19 @@ class _HpNativeVideoGridState extends State<HpNativeVideoGrid> {
       if (box == null || !box.hasSize) continue;
       final topLeft = box.localToGlobal(Offset.zero);
       final headerHeight = count >= 16 ? 18.0 : 24.0;
+      final rx = (topLeft.dx * dpr).round();
+      final ry = ((topLeft.dy + headerHeight) * dpr).round();
+      final rw = (box.size.width * dpr).round();
+      final rh = ((box.size.height - headerHeight).clamp(1.0, double.infinity) * dpr).round();
+      final next = (rx, ry, rw, rh, true);
+      if (_lastSentRects[slotId] == next) continue;
+      _lastSentRects[slotId] = next;
       widget.sdk.updateSlotRect(
         slotId: slotId,
-        x: topLeft.dx * dpr,
-        y: (topLeft.dy + headerHeight) * dpr,
-        width: box.size.width * dpr,
-        height: (box.size.height - headerHeight).clamp(1.0, double.infinity) * dpr,
+        x: rx.toDouble(),
+        y: ry.toDouble(),
+        width: rw.toDouble(),
+        height: rh.toDouble(),
         visible: true,
       );
     }
