@@ -130,12 +130,12 @@ class _HomeShellState extends State<HomeShell> {
               selectedIcon: Icon(Icons.people),
               label: Text('Users'),
             ),
-            const NavigationRailDestination(
-              icon: Icon(Icons.settings_outlined),
-              selectedIcon: Icon(Icons.settings),
-              label: Text('Settings'),
-            ),
           ],
+          const NavigationRailDestination(
+            icon: Icon(Icons.settings_outlined),
+            selectedIcon: Icon(Icons.settings),
+            label: Text('Settings'),
+          ),
         ];
 
         final pages = <Widget>[
@@ -145,8 +145,8 @@ class _HomeShellState extends State<HomeShell> {
           if (isAdmin) ...[
             DevicesPage(state: s),
             UsersPage(state: s),
-            SettingsPage(state: s),
           ],
+          SettingsPage(state: s),
         ];
 
         final safeIndex = _index >= pages.length ? 0 : _index;

@@ -10,6 +10,18 @@
   <script src="/websdk/jsPlugin-1.2.0.min.js"></script>
 </head>
 <body>
+  <div id="splash-overlay" class="login-overlay">
+    <div class="card login-card">
+      <div class="brand" style="padding:0 0 12px;font-size:18px;">
+        <span class="brand-dot"></span>
+        <span>Hik TPP Monitor</span>
+      </div>
+      <div id="splash-steps" class="muted" style="line-height:1.8;">
+        <div>⏳ Loading settings &amp; checking login session…</div>
+      </div>
+    </div>
+  </div>
+
   <div id="login-overlay" class="login-overlay hidden">
     <div class="card login-card">
       <div class="brand" style="padding:0 0 12px;font-size:18px;">
@@ -53,7 +65,7 @@
       <button class="nav-btn admin-only" data-tab="users" title="CCTV Users">
         <span class="nav-icon">👥</span><span>Users</span>
       </button>
-      <button class="nav-btn admin-only" data-tab="settings" title="Settings">
+      <button class="nav-btn" data-tab="settings" title="Settings">
         <span class="nav-icon">⚙️</span><span>Settings</span>
       </button>
       <button id="btn-logout" class="nav-btn" style="margin-top:auto;" title="Sign Out">
@@ -72,13 +84,15 @@
             <span id="live-bw-chip" class="chip chip-ok">↓ 0.0 KB/s</span>
           </div>
           <div class="toolbar-right">
-            <select id="layout-select" class="input" title="Channel grid layout">
+            <div id="slide-controls" class="toolbar-left hidden">
+              <button id="btn-slide-prev" class="btn btn-outline">◀ Prev</button>
+              <span id="slide-page-chip" class="chip">Screen 1/1</span>
+              <button id="btn-slide-next" class="btn btn-outline">Next ▶</button>
+            </div>
+            <select id="layout-select" class="input" title="Channel grid layout (Max 9 per screen)">
               <option value="1">1 Ch (1×1)</option>
               <option value="4" selected>4 Ch (2×2)</option>
               <option value="9">9 Ch (3×3)</option>
-              <option value="16">16 Ch (4×4)</option>
-              <option value="25">25 Ch (5×5)</option>
-              <option value="32">32 Ch (8×4)</option>
             </select>
             <button id="btn-live-audio" class="icon-btn" title="Toggle Audio">🔇</button>
             <button id="btn-live-snap" class="icon-btn" title="Snapshot">📷</button>
@@ -257,6 +271,13 @@
           <h1>Connection Settings</h1>
         </header>
         <div class="scroll-pane">
+          <div class="card settings-card" style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+            <div>
+              <div id="settings-user-title" style="font-weight:600;">Not signed in</div>
+              <div id="settings-user-sub" class="muted">MS Dashboard Session</div>
+            </div>
+            <button id="btn-settings-logout" class="btn btn-outline">🚪 Logout</button>
+          </div>
           <div class="card settings-card">
             <div class="segmented" id="mode-selector">
               <button data-mode="hikPartnerPro" class="active">Hik-Partner Pro</button>

@@ -49,11 +49,19 @@ class AppState extends ChangeNotifier {
     return _allCameras.where((c) => u.canAccessDevice(c.deviceSerial)).toList();
   }
 
+  bool _authAttached = false;
+
+  void attachAuthListener() {
+    if (_authAttached) return;
+    _authAttached = true;
+    auth.addListener(notifyListeners);
+  }
+
   Future<void> init() async {
     await assetServer.start();
     await settings.load();
     await auth.loadSession();
-    auth.addListener(notifyListeners);
+    attachAuthListener();
     await refreshAll();
     alerts.start();
   }

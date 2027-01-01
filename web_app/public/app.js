@@ -10,7 +10,10 @@
     cameras: [],
     alerts: [],
     users: [],
-    channelLayout: 4, // 1, 4, 9, 16, 25, 32
+    channelLayout: 4, // 1, 4, 9 (max 9 per screen)
+    pagedCameras: [],
+    pagedDeviceName: '',
+    currentPage: 0,
     selectedSlot: 0,
     bwBytesWindow: 0,
     audioOn: false,
@@ -196,40 +199,85 @@
     }
   }
 
-  async function playAllDeviceChannels(node) {
-    const cams = (node.cameras || []).slice(0, 32);
-    if (cams.length === 0) return;
-    const layouts = [1, 4, 9, 16, 25, 32];
-    const best = layouts.find((l) => cams.length <= l) || 32;
-    state.channelLayout = best;
-    state.selectedSlot = 0;
-    $('#layout-select').value = String(best);
-    renderLiveGrid();
-    setStatus('#live-status', `Starting ${cams.length} channel(s) on ${node.name}…`);
+  function totalPages() {
+    if (!state.pagedCameras.length) return 1;
+    return Math.max(1, Math.ceil(state.pagedCameras.length / state.channelLayout));
+  }
+
+  function updateSlideControls() {
+    const pages = totalPages();
+    const hasPages = state.pagedCameras.length > 0 && pages > 1;
+    $('#slide-controls').classList.toggle('hidden', !hasPages);
+    if (!hasPages) return;
+    const start = state.currentPage * state.channelLayout + 1;
+    const end = Math.min((state.currentPage + 1) * state.channelLayout, state.pagedCameras.length);
+    $('#slide-page-chip').textContent = `Screen ${state.currentPage + 1}/${pages} (Ch ${start}–${end})`;
+    $('#btn-slide-prev').disabled = state.currentPage <= 0;
+    $('#btn-slide-next').disabled = state.currentPage >= pages - 1;
+  }
+
+  async function playCurrentPage() {
+    const startIdx = state.currentPage * state.channelLayout;
+    const endIdx = Math.min(startIdx + state.channelLayout, state.pagedCameras.length);
+    const slice = state.pagedCameras.slice(startIdx, endIdx);
+    updateSlideControls();
+    stopAllHlsLive();
+    if (state.jsLive) state.jsLive.JS_StopRealPlayAll();
+    setStatus('#live-status', `Screen ${state.currentPage + 1}/${totalPages()} · Starting Ch ${startIdx + 1}–${endIdx} on ${state.pagedDeviceName}…`);
     let ok = 0;
     let lastErr = '';
-    for (let i = 0; i < cams.length; i++) {
+    for (let i = 0; i < slice.length; i++) {
       try {
-        await playCameraInSlot(cams[i], i);
+        await playCameraInSlot(slice[i], i);
         ok++;
-        setStatus('#live-status', `Playing ${ok}/${cams.length} channels on ${node.name}…`);
       } catch (e) {
         lastErr = e.message;
       }
     }
     setStatus(
       '#live-status',
-      ok === 0 && lastErr ? `Failed to start ${node.name}: ${lastErr}` : `Playing ${ok}/${cams.length} channel(s) on ${node.name}`,
+      ok === 0 && lastErr
+        ? `Failed to start ${state.pagedDeviceName}: ${lastErr}`
+        : `Screen ${state.currentPage + 1}/${totalPages()} · Playing ${ok}/${slice.length} (Ch ${startIdx + 1}–${endIdx}) on ${state.pagedDeviceName}`,
       ok === 0 && !!lastErr
     );
   }
 
+  async function playAllDeviceChannels(node) {
+    const cams = (node.cameras || []).slice(0, 32);
+    if (cams.length === 0) return;
+    const best = cams.length <= 1 ? 1 : (cams.length <= 4 ? 4 : 9);
+    state.channelLayout = best;
+    state.pagedCameras = cams;
+    state.pagedDeviceName = node.name;
+    state.currentPage = 0;
+    state.selectedSlot = 0;
+    $('#layout-select').value = String(best);
+    renderLiveGrid();
+    await playCurrentPage();
+  }
+
+  $('#btn-slide-prev').addEventListener('click', () => {
+    if (state.currentPage > 0) {
+      state.currentPage--;
+      playCurrentPage();
+    }
+  });
+  $('#btn-slide-next').addEventListener('click', () => {
+    if (state.currentPage < totalPages() - 1) {
+      state.currentPage++;
+      playCurrentPage();
+    }
+  });
+
   // Live toolbar controls
   $('#layout-select').addEventListener('change', (e) => {
-    state.channelLayout = Number(e.target.value);
+    state.channelLayout = Math.min(9, Number(e.target.value));
     if (state.selectedSlot >= state.channelLayout) state.selectedSlot = 0;
+    if (state.currentPage >= totalPages()) state.currentPage = 0;
     renderLiveGrid();
-    if (state.jsLive) state.jsLive.JS_ArrangeWindow(Math.min(4, Math.ceil(Math.sqrt(state.channelLayout))));
+    updateSlideControls();
+    if (state.jsLive) state.jsLive.JS_ArrangeWindow(Math.min(3, Math.ceil(Math.sqrt(state.channelLayout))));
   });
 
   $('#btn-live-audio').addEventListener('click', () => {
@@ -835,6 +883,8 @@
     $('#login-overlay').classList.toggle('hidden', loggedIn);
     if (!loggedIn) return;
     $('#user-label').textContent = state.user.username || 'Logout';
+    $('#settings-user-title').textContent = `${state.user.username}${state.user.full_name ? ' (' + state.user.full_name + ')' : ''}`;
+    $('#settings-user-sub').textContent = `Role: ${String(state.user.role || 'viewer').toUpperCase()} · MS Dashboard Session`;
     const admin = isAdminUser();
     $$('.admin-only').forEach((el) => el.classList.toggle('hidden', !admin));
     const pbBtn = $('.nav-btn[data-tab="playback"]');
@@ -865,13 +915,15 @@
 
   $('#btn-login').addEventListener('click', doLogin);
   $('#login-pass').addEventListener('keydown', (e) => { if (e.key === 'Enter') doLogin(); });
-  $('#btn-logout').addEventListener('click', () => {
+  function performLogout() {
     state.user = null;
     localStorage.removeItem('ms_cctv_user');
     stopAllHlsLive();
     stopPlayback();
     applyAuthUi();
-  });
+  }
+  $('#btn-logout').addEventListener('click', performLogout);
+  $('#btn-settings-logout').addEventListener('click', performLogout);
 
   function renderUserDeviceChecks() {
     const box = $('#u-device-checks');
@@ -982,21 +1034,29 @@
   }
 
   async function init() {
+    const splashSteps = $('#splash-steps');
+    const logSplash = (html) => { if (splashSteps) splashSteps.innerHTML += `<div>${html}</div>`; };
     renderLiveGrid();
+    await loadSettings();
+    logSplash('✓ Settings loaded');
     try {
       const saved = localStorage.getItem('ms_cctv_user');
       if (saved) state.user = JSON.parse(saved);
     } catch {}
-    applyAuthUi();
-    await loadSettings();
+    logSplash(state.user ? `✓ Signed in as ${state.user.username}` : 'ℹ️ Not signed in — opening Login');
     const alertData = await api('/api/alerts').catch(() => ({ events: [] }));
     state.alerts = alertData.events || [];
     renderAlerts();
     connectAlertsSse();
     if (state.user) {
+      logSplash('⏳ Checking Hik-Partner Pro API & devices…');
       await loadInventory();
+      logSplash(`✓ Loaded ${state.devices.length} device(s), ${state.cameras.length} camera(s)`);
       if (isAdminUser()) await loadUsers();
+      switchTab('live');
     }
+    applyAuthUi();
+    setTimeout(() => $('#splash-overlay')?.classList.add('hidden'), 350);
   }
 
   init();

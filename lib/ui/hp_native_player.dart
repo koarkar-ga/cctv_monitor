@@ -38,11 +38,7 @@ class _HpNativeVideoGridState extends State<HpNativeVideoGrid> {
   (int cols, int rows) get _gridDims => switch (widget.channelLayout) {
         1 => (1, 1),
         4 => (2, 2),
-        9 => (3, 3),
-        16 => (4, 4),
-        25 => (5, 5),
-        32 => (8, 4),
-        _ => (2, 2),
+        _ => (3, 3),
       };
 
   @override
@@ -56,8 +52,8 @@ class _HpNativeVideoGridState extends State<HpNativeVideoGrid> {
   void _syncWindowsRects() {
     if (kIsWeb || !Platform.isWindows || !mounted) return;
     final dpr = MediaQuery.devicePixelRatioOf(context);
-    final count = widget.channelLayout.clamp(1, 32);
-    final maxSlots = widget.slotOffset == 0 ? 32 : 1;
+    final count = widget.channelLayout.clamp(1, 9);
+    final maxSlots = widget.slotOffset == 0 ? 9 : 1;
     for (var i = 0; i < maxSlots; i++) {
       final slotId = widget.slotOffset + i;
       if (i >= count) {
@@ -89,9 +85,9 @@ class _HpNativeVideoGridState extends State<HpNativeVideoGrid> {
 
   @override
   Widget build(BuildContext context) {
-    final count = widget.channelLayout.clamp(1, 32);
+    final count = widget.channelLayout.clamp(1, 9);
     final (cols, rows) = _gridDims;
-    final headerHeight = count >= 16 ? 18.0 : 24.0;
+    const headerHeight = 24.0;
 
     if (!kIsWeb && Platform.isWindows) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _syncWindowsRects());

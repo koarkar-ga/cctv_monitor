@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:local_notifier/local_notifier.dart';
 
 import 'services/app_state.dart';
-import 'ui/home_shell.dart';
+import 'ui/splash_page.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -13,7 +13,6 @@ Future<void> main() async {
     await localNotifier.setup(appName: 'Hik TPP Monitor');
   }
   final state = AppState();
-  await state.init();
   runApp(MyApp(state: state));
 }
 
@@ -29,6 +28,6 @@ class MyApp extends StatelessWidget {
             colorSchemeSeed: const Color(0xFFD32F2F),
             brightness: Brightness.dark,
             useMaterial3: true),
-        home: HomeShell(state: state),
+        home: SplashPage(state: state),
       );
 }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -33,8 +34,6 @@ class LivePage extends StatefulWidget {
 }
 
 class _LivePageState extends State<LivePage> {
-  static const _layouts = [1, 4, 9, 16, 25, 32];
-
   final _player = JsDecoderController();
   final _searchCtrl = TextEditingController();
   final Map<int, String> _slotLabels = {};
@@ -44,9 +43,14 @@ class _LivePageState extends State<LivePage> {
   double _kbps = 0;
 
   String _query = '';
-  int _channelLayout = 4; // 1, 4, 9, 16, 25, 32
+  int _channelLayout = 4; // 1 (1x1), 4 (2x2), 9 (3x3 max)
   int _selectedWnd = 0;
   String? _selectedDeviceKey;
+  List<Camera> _pagedCameras = [];
+  String _pagedDeviceName = '';
+  int _currentPage = 0;
+  int _slideDirection = 1; // 1 = forward, -1 = backward
+
   bool _audioOn = false;
   bool _playingBatch = false;
   String _status = 'Select a device (Play All) or single camera from the tree to start live view';
@@ -59,9 +63,12 @@ class _LivePageState extends State<LivePage> {
   int get _jsSplit => switch (_channelLayout) {
         1 => 1,
         4 => 2,
-        9 => 3,
-        _ => 4,
+        _ => 3,
       };
+
+  int get _totalPages => _pagedCameras.isEmpty
+      ? 1
+      : (_pagedCameras.length / _channelLayout).ceil().clamp(1, 32);
 
   @override
   void initState() {
@@ -174,10 +181,9 @@ class _LivePageState extends State<LivePage> {
   }
 
   int _bestLayoutFor(int count) {
-    for (final l in _layouts) {
-      if (count <= l) return l;
-    }
-    return 32;
+    if (count <= 1) return 1;
+    if (count <= 4) return 4;
+    return 9;
   }
 
   Future<void> _playCameraInSlot(Camera cam, int slot) async {
@@ -242,10 +248,39 @@ class _LivePageState extends State<LivePage> {
 
     setState(() {
       _selectedDeviceKey = dev.key;
+      _pagedCameras = cams;
+      _pagedDeviceName = dev.name;
       _channelLayout = targetLayout;
+      _currentPage = 0;
+      _slideDirection = 1;
       _selectedWnd = 0;
+    });
+
+    await _playCurrentPage();
+  }
+
+  Future<void> _goToPage(int nextPage) async {
+    if (_playingBatch || _pagedCameras.isEmpty) return;
+    final clamped = nextPage.clamp(0, _totalPages - 1);
+    if (clamped == _currentPage) return;
+    setState(() {
+      _slideDirection = clamped > _currentPage ? 1 : -1;
+      _currentPage = clamped;
+      _selectedWnd = 0;
+    });
+    await _playCurrentPage();
+  }
+
+  Future<void> _playCurrentPage() async {
+    if (_pagedCameras.isEmpty) return;
+    final startIdx = _currentPage * _channelLayout;
+    final endIdx = math.min(startIdx + _channelLayout, _pagedCameras.length);
+    final slice = _pagedCameras.sublist(startIdx, endIdx);
+
+    setState(() {
       _playingBatch = true;
-      _status = 'Starting ${cams.length} channel(s) on ${dev.name}…';
+      _status =
+          'Screen ${_currentPage + 1}/$_totalPages · Starting Ch ${startIdx + 1}–$endIdx on $_pagedDeviceName…';
       _isError = false;
     });
 
@@ -257,19 +292,19 @@ class _LivePageState extends State<LivePage> {
       _player.arrange(_jsSplit);
     }
 
-    // Wait one frame so newly sized grid slots mount their surfaces/HWNDs
     await Future<void>.delayed(const Duration(milliseconds: 220));
 
     var started = 0;
     String? lastErr;
-    for (var i = 0; i < cams.length; i++) {
+    for (var i = 0; i < slice.length; i++) {
       if (!mounted) break;
       try {
-        await _playCameraInSlot(cams[i], i);
+        await _playCameraInSlot(slice[i], i);
         started++;
         if (mounted) {
           setState(() {
-            _status = 'Playing $started / ${cams.length} channels on ${dev.name}…';
+            _status =
+                'Screen ${_currentPage + 1}/$_totalPages · Playing $started/${slice.length} (Ch ${startIdx + 1}–$endIdx) on $_pagedDeviceName';
           });
         }
         await Future<void>.delayed(const Duration(milliseconds: 120));
@@ -277,12 +312,13 @@ class _LivePageState extends State<LivePage> {
         lastErr = '$e';
       }
     }
+
     if (mounted) {
       setState(() {
         _playingBatch = false;
         _status = lastErr != null && started == 0
-            ? 'Failed to start ${dev.name}: $lastErr'
-            : 'Playing $started / ${cams.length} channel(s) on ${dev.name}';
+            ? 'Failed to start $_pagedDeviceName: $lastErr'
+            : 'Screen ${_currentPage + 1}/$_totalPages · Playing $started/${slice.length} (Ch ${startIdx + 1}–$endIdx) on $_pagedDeviceName';
         _isError = started == 0 && lastErr != null;
       });
     }
@@ -296,6 +332,9 @@ class _LivePageState extends State<LivePage> {
       builder: (_, _) {
         final nodes = _buildTree(state);
         final selectedDev = nodes.where((n) => n.key == _selectedDeviceKey).firstOrNull;
+        final hasPages = _pagedCameras.isNotEmpty && _totalPages > 1;
+        final pageStart = _currentPage * _channelLayout + 1;
+        final pageEnd = math.min((_currentPage + 1) * _channelLayout, _pagedCameras.length);
 
         return Column(
           children: [
@@ -314,7 +353,8 @@ class _LivePageState extends State<LivePage> {
                       avatar: const Icon(Icons.speed, size: 15, color: Colors.lightGreenAccent),
                       label: Text(
                         _formatBandwidth(_kbps),
-                        style: const TextStyle(fontSize: 12, fontFeatures: [FontFeature.tabularFigures()]),
+                        style: const TextStyle(
+                            fontSize: 12, fontFeatures: [FontFeature.tabularFigures()]),
                       ),
                     ),
                   if (selectedDev != null && selectedDev.cameras.isNotEmpty)
@@ -323,18 +363,38 @@ class _LivePageState extends State<LivePage> {
                       label: Text('Play All (${selectedDev.cameras.take(32).length} ch)'),
                       onPressed: _playingBatch ? null : () => _playAllDeviceChannels(selectedDev),
                     ),
-                  DropdownButton<int>(
-                    value: _channelLayout,
-                    underline: const SizedBox.shrink(),
-                    items: [
-                      for (final c in _layouts)
-                        DropdownMenuItem(value: c, child: Text('$c Ch')),
+                  if (hasPages) ...[
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.chevron_left, size: 18),
+                      label: const Text('Prev'),
+                      onPressed: _playingBatch || _currentPage <= 0
+                          ? null
+                          : () => _goToPage(_currentPage - 1),
+                    ),
+                    Chip(
+                      label: Text('Screen ${_currentPage + 1}/$_totalPages (Ch $pageStart–$pageEnd)'),
+                    ),
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.chevron_right, size: 18),
+                      label: const Text('Next'),
+                      onPressed: _playingBatch || _currentPage >= _totalPages - 1
+                          ? null
+                          : () => _goToPage(_currentPage + 1),
+                    ),
+                  ],
+                  SegmentedButton<int>(
+                    segments: const [
+                      ButtonSegment(value: 1, label: Text('1×1')),
+                      ButtonSegment(value: 4, label: Text('2×2')),
+                      ButtonSegment(value: 9, label: Text('3×3')),
                     ],
-                    onChanged: (v) {
-                      if (v == null) return;
+                    selected: {_channelLayout},
+                    onSelectionChanged: (v) {
+                      final next = v.first;
                       setState(() {
-                        _channelLayout = v;
-                        if (_selectedWnd >= v) _selectedWnd = 0;
+                        _channelLayout = next;
+                        if (_selectedWnd >= next) _selectedWnd = 0;
+                        if (_currentPage >= _totalPages) _currentPage = 0;
                       });
                       if (!_useHpNative) _player.arrange(_jsSplit);
                     },
@@ -396,9 +456,17 @@ class _LivePageState extends State<LivePage> {
                     onPressed: () {
                       if (_useHpNative) {
                         widget.state.hpNetSdk.stopAll();
-                        setState(() => _slotLabels.clear());
+                        setState(() {
+                          _slotLabels.clear();
+                          _pagedCameras = [];
+                          _currentPage = 0;
+                        });
                       } else {
                         _player.stopAll();
+                        setState(() {
+                          _pagedCameras = [];
+                          _currentPage = 0;
+                        });
                       }
                     },
                   ),
@@ -489,7 +557,8 @@ class _LivePageState extends State<LivePage> {
                                       trailing: dev.cameras.isEmpty
                                           ? null
                                           : IconButton(
-                                              tooltip: 'Play All Channels (${dev.cameras.take(32).length})',
+                                              tooltip:
+                                                  'Play All Channels (${dev.cameras.take(32).length})',
                                               icon: const Icon(
                                                 Icons.play_circle_fill,
                                                 color: Color(0xFFD32F2F),
@@ -550,29 +619,42 @@ class _LivePageState extends State<LivePage> {
                   ),
                   const VerticalDivider(width: 1),
                   Expanded(
-                    child: _useHpNative
-                        ? HpNativeVideoGrid(
-                            sdk: state.hpNetSdk,
-                            channelLayout: _channelLayout,
-                            selectedSlot: _selectedWnd,
-                            slotLabels: _slotLabels,
-                            onSlotSelected: (w) => setState(() => _selectedWnd = w),
-                          )
-                        : JsDecoderPlayer(
-                            serverBaseUrl: state.assetServer.baseUrl,
-                            controller: _player,
-                            initialSplit: _jsSplit,
-                            maxSplit: 4,
-                            onWindowSelected: (w) => setState(() => _selectedWnd = w),
-                            onStatus: (m) => setState(() {
-                              _status = m;
-                              _isError = false;
-                            }),
-                            onError: (m) => setState(() {
-                              _status = m;
-                              _isError = true;
-                            }),
-                          ),
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 280),
+                      transitionBuilder: (child, anim) => SlideTransition(
+                        position: Tween<Offset>(
+                          begin: Offset(_slideDirection * 0.12, 0),
+                          end: Offset.zero,
+                        ).animate(CurvedAnimation(parent: anim, curve: Curves.easeOutCubic)),
+                        child: FadeTransition(opacity: anim, child: child),
+                      ),
+                      child: KeyedSubtree(
+                        key: ValueKey('live-page-$_currentPage-$_channelLayout'),
+                        child: _useHpNative
+                            ? HpNativeVideoGrid(
+                                sdk: state.hpNetSdk,
+                                channelLayout: _channelLayout,
+                                selectedSlot: _selectedWnd,
+                                slotLabels: _slotLabels,
+                                onSlotSelected: (w) => setState(() => _selectedWnd = w),
+                              )
+                            : JsDecoderPlayer(
+                                serverBaseUrl: state.assetServer.baseUrl,
+                                controller: _player,
+                                initialSplit: _jsSplit,
+                                maxSplit: 3,
+                                onWindowSelected: (w) => setState(() => _selectedWnd = w),
+                                onStatus: (m) => setState(() {
+                                  _status = m;
+                                  _isError = false;
+                                }),
+                                onError: (m) => setState(() {
+                                  _status = m;
+                                  _isError = true;
+                                }),
+                              ),
+                      ),
+                    ),
                   ),
                 ],
               ),

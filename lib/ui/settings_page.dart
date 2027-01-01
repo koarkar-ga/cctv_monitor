@@ -112,12 +112,41 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   Widget build(BuildContext context) {
     final s = widget.state.settings;
+    final user = widget.state.auth.currentUser;
+    final isAdmin = widget.state.auth.isAdmin;
+
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        const Text('Connection Settings',
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
-        const SizedBox(height: 12),
+        if (user != null) ...[
+          Card(
+            margin: const EdgeInsets.only(bottom: 16),
+            child: ListTile(
+              leading: CircleAvatar(
+                backgroundColor: const Color(0xFFD32F2F),
+                child: Text(
+                  user.username.isNotEmpty ? user.username[0].toUpperCase() : 'U',
+                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                ),
+              ),
+              title: Text('${user.username}${user.fullName.isEmpty ? '' : ' (${user.fullName})'}'),
+              subtitle: Text('Role: ${user.role.toUpperCase()} · MS Dashboard Session'),
+              trailing: FilledButton.tonalIcon(
+                icon: const Icon(Icons.logout, size: 18),
+                label: const Text('Logout'),
+                onPressed: () async {
+                  await widget.state.hpNetSdk.hideAllSlots();
+                  await widget.state.hpNetSdk.stopAll();
+                  await widget.state.auth.logout();
+                },
+              ),
+            ),
+          ),
+        ],
+        if (isAdmin) ...[
+          const Text('Connection Settings',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 12),
         SegmentedButton<ConnectionMode>(
           segments: const [
             ButtonSegment(
@@ -194,6 +223,7 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ],
         ),
+        ],
         const SizedBox(height: 12),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
