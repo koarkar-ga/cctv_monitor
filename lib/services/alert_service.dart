@@ -289,9 +289,9 @@ class AlertService extends ChangeNotifier {
         !kIsWeb &&
         (Platform.isMacOS || Platform.isWindows || Platform.isLinux)) {
       LocalNotification(
-        title: '${e.type} - ${e.cameraName}',
+        title: '${e.friendlyType} — ${e.cameraName} (Ch ${e.channelId})',
         body: '${DateFormat('yyyy-MM-dd HH:mm:ss').format(e.time)}'
-            '${e.description.isEmpty ? '' : '\n${e.description}'}',
+            '${e.description.isEmpty ? '' : ' · ${e.description}'}',
       ).show();
     }
     if (!_disposed) notifyListeners();

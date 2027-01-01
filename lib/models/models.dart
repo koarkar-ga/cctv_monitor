@@ -107,6 +107,7 @@ class AlarmEvent {
   final String state;
   final DateTime time;
   final String description;
+  final String pictureUrl;
   bool read;
 
   AlarmEvent({
@@ -120,14 +121,67 @@ class AlarmEvent {
     this.state = 'active',
     required this.time,
     this.description = '',
+    this.pictureUrl = '',
     this.read = false,
   });
+
+  String get friendlyType {
+    final t = type.trim().toLowerCase();
+    return switch (t) {
+      'vmd' || 'motiondetect' => 'Motion Detection',
+      'linedetection' => 'Line Crossing',
+      'fielddetection' => 'Intrusion Detection',
+      'videoloss' => 'Video Loss',
+      'shelteralarm' || 'tamperdetection' => 'Video Tampering',
+      'diskfull' => 'HDD Full',
+      'diskerror' => 'HDD Error',
+      'facedetection' => 'Face Detection',
+      'regionentrance' => 'Region Entrance',
+      'regionexiting' => 'Region Exiting',
+      _ => type.isEmpty ? 'Alarm Event' : type,
+    };
+  }
+
+  static String _xmlTag(String xml, String tag) {
+    final m = RegExp('<$tag[^>]*>([^<]*)</$tag>', caseSensitive: false).firstMatch(xml);
+    return (m?.group(1) ?? '').replaceAll('&amp;', '&').trim();
+  }
+
+  factory AlarmEvent.fromXml(String xml, {String fallbackSerial = ''}) {
+    final serial = _xmlTag(xml, 'deviceSerial').isNotEmpty
+        ? _xmlTag(xml, 'deviceSerial')
+        : fallbackSerial;
+    final chStr = _xmlTag(xml, 'channelID').isNotEmpty
+        ? _xmlTag(xml, 'channelID')
+        : _xmlTag(xml, 'dynChannelID');
+    final ch = int.tryParse(chStr) ?? 1;
+    final chName = _xmlTag(xml, 'channelName');
+    final dtStr = _xmlTag(xml, 'triggerTime').isNotEmpty
+        ? _xmlTag(xml, 'triggerTime')
+        : _xmlTag(xml, 'dateTime');
+    final time = DateTime.tryParse(dtStr)?.toLocal() ?? DateTime.now();
+    final eventType = _xmlTag(xml, 'eventType').isNotEmpty ? _xmlTag(xml, 'eventType') : 'Alarm';
+    final desc = _xmlTag(xml, 'eventDescription');
+    final picUrl = _xmlTag(xml, 'url');
+    return AlarmEvent(
+      id: '$serial-$ch-$eventType-$dtStr-${picUrl.hashCode}',
+      devIndex: '',
+      deviceSerial: serial,
+      channelId: ch,
+      cameraId: '$serial-$ch',
+      cameraName: chName.isNotEmpty && chName != '$ch' ? chName : (serial.isNotEmpty ? serial : 'Camera $ch'),
+      type: eventType,
+      time: time,
+      description: desc,
+      pictureUrl: picUrl,
+    );
+  }
 
   factory AlarmEvent.fromAlertJson(Map<String, dynamic> alert) {
     final devIndex = '${alert['devIndex'] ?? alert['deviceID'] ?? ''}';
     final serial = '${alert['deviceSerial'] ?? ''}';
     final ch = int.tryParse('${alert['channelID'] ?? alert['channelId'] ?? 1}') ?? 1;
-    final dtStr = '${alert['dateTime'] ?? alert['dataTime'] ?? alert['occurTime'] ?? ''}';
+    final dtStr = '${alert['dateTime'] ?? alert['triggerTime'] ?? alert['dataTime'] ?? alert['occurTime'] ?? ''}';
     final time = DateTime.tryParse(dtStr)?.toLocal() ?? DateTime.now();
     final type = '${alert['eventType'] ?? alert['msgType'] ?? 'event'}';
     final count = '${alert['activePostCount'] ?? alert['msgId'] ?? 1}';
@@ -142,6 +196,7 @@ class AlarmEvent {
       state: '${alert['eventState'] ?? 'active'}',
       time: time,
       description: '${alert['eventDescription'] ?? alert['msgData'] ?? ''}',
+      pictureUrl: '${alert['pictureUrl'] ?? alert['picUrl'] ?? ''}',
     );
   }
 }

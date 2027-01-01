@@ -1,6 +1,10 @@
 #include "hp_netsdk_bridge.h"
 
 #include <flutter/standard_method_codec.h>
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <iphlpapi.h>
+#include <netioapi.h>
 
 #include <chrono>
 #include <condition_variable>
@@ -265,6 +269,24 @@ void HpNetSdkBridge::HandleMethodCall(
     char ver[32]{};
     HPNet_GetSDKVersion(ver);
     result->Success(flutter::EncodableValue(std::string(ver)));
+    return;
+  }
+
+  if (method == "getRxBytes") {
+    int64_t total_rx = 0;
+    PMIB_IF_TABLE2 table = nullptr;
+    if (GetIfTable2(&table) == NO_ERROR && table != nullptr) {
+      for (ULONG i = 0; i < table->NumEntries; ++i) {
+        const MIB_IF_ROW2& row = table->Table[i];
+        if (row.OperStatus == IfOperStatusUp &&
+            row.Type != IF_TYPE_SOFTWARE_LOOPBACK &&
+            row.InterfaceAndOperStatusFlags.HardwareInterface) {
+          total_rx += static_cast<int64_t>(row.InOctets);
+        }
+      }
+      FreeMibTable(table);
+    }
+    result->Success(flutter::EncodableValue(total_rx));
     return;
   }
 

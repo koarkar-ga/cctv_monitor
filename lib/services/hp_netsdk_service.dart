@@ -228,6 +228,17 @@ class HpNetSdkService {
     await _channel.invokeMethod('stopAll');
   }
 
+  /// Returns cumulative received bytes for live bandwidth speed calculation.
+  Future<int> getRxBytes() async {
+    if (!isSupported) return 0;
+    try {
+      final v = await _channel.invokeMethod<dynamic>('getRxBytes');
+      if (v is int) return v;
+      if (v is num) return v.toInt();
+    } catch (_) {}
+    return 0;
+  }
+
   void dispose() {
     _eventSub?.cancel();
     _eventController.close();

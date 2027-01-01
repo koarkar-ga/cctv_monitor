@@ -247,6 +247,10 @@ class HikPartnerProClient {
       final serial = '${raw['deviceSerial'] ?? ''}';
       final fmt = '${raw['formatType'] ?? ''}'.toUpperCase();
       final alarmData = raw['alarmData'];
+      if (alarmData is String && (fmt == 'XML' || alarmData.trimLeft().startsWith('<'))) {
+        out.add(AlarmEvent.fromXml(alarmData, fallbackSerial: serial));
+        continue;
+      }
       if (fmt == 'JSON' && alarmData is String) {
         try {
           final parsed = jsonDecode(alarmData) as Map<String, dynamic>;
@@ -265,9 +269,9 @@ class HikPartnerProClient {
         deviceSerial: serial,
         cameraId: '$serial-1',
         cameraName: serial.isEmpty ? 'Hik-Partner Pro' : serial,
-        type: 'Alarm ($fmt)',
+        type: 'Alarm',
         time: DateTime.now(),
-        description: '$alarmData',
+        description: '',
       ));
     }
     if (batchId.isNotEmpty) {

@@ -141,7 +141,7 @@ class AppState extends ChangeNotifier {
       if (HpNetSdkService.isSupported) {
         await ensureHpNetSdkInitialized();
         return hpNetSdk.searchRecordings(
-          slotId: 10,
+          slotId: 100,
           camera: cam,
           start: start,
           end: end,

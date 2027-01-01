@@ -10,8 +10,9 @@
     cameras: [],
     alerts: [],
     users: [],
-    split: 2,
+    channelLayout: 4, // 1, 4, 9, 16, 25, 32
     selectedSlot: 0,
+    bwBytesWindow: 0,
     audioOn: false,
     pbAudioOn: false,
     hlsLive: new Map(), // slot -> Hls instance
@@ -54,8 +55,8 @@
   // -------------------------------------------------------------------------
   function renderLiveGrid() {
     const grid = $('#hls-grid');
-    grid.className = `video-grid grid-${state.split}`;
-    const count = state.split * state.split;
+    const count = state.channelLayout;
+    grid.className = `video-grid grid-${count}`;
     const existing = grid.children.length;
 
     if (existing !== count) {
@@ -66,7 +67,7 @@
         cell.className = `video-cell${i === state.selectedSlot ? ' selected' : ''}`;
         cell.dataset.slot = String(i);
         cell.innerHTML = `
-          <div class="cell-header" id="cell-label-${i}">Window #${i + 1}</div>
+          <div class="cell-header" id="cell-label-${i}">Win #${i + 1}</div>
           <video id="live-video-${i}" playsinline autoplay muted></video>
         `;
         cell.addEventListener('click', () => selectSlot(i));
@@ -112,6 +113,10 @@
       hls.loadSource(url);
       hls.attachMedia(videoEl);
       hls.on(window.Hls.Events.MANIFEST_PARSED, () => videoEl.play().catch(() => {}));
+      hls.on(window.Hls.Events.FRAG_LOADED, (_, d) => {
+        const bytes = d?.frag?.stats?.total || d?.stats?.total || 0;
+        if (bytes > 0) state.bwBytesWindow += bytes;
+      });
       hls.on(window.Hls.Events.ERROR, (_, d) => {
         if (d.fatal) onError(`HLS error: ${d.details || d.type}`);
       });
@@ -125,6 +130,18 @@
     throw new Error('Browser does not support HLS playback');
   }
 
+  setInterval(() => {
+    const kbps = state.bwBytesWindow / 1024;
+    state.bwBytesWindow = 0;
+    const mbps = (kbps * 8) / 1024;
+    const el = $('#live-bw-chip');
+    if (el) {
+      el.textContent = mbps >= 1
+        ? `↓ ${mbps.toFixed(2)} Mbps (${kbps.toFixed(0)} KB/s)`
+        : `↓ ${kbps.toFixed(1)} KB/s`;
+    }
+  }, 1000);
+
   function ensureJsPluginLive() {
     if (state.jsLive) return state.jsLive;
     if (typeof window.JSPlugin !== 'function') {
@@ -133,8 +150,8 @@
     state.jsLive = new window.JSPlugin({
       szId: 'jsplugin-live',
       szBasePath: '/websdk',
-      iCurrentSplit: state.split,
-      iMaxSplit: 3,
+      iCurrentSplit: Math.min(4, Math.ceil(Math.sqrt(state.channelLayout))),
+      iMaxSplit: 4,
       oStyle: { borderSelect: '#d32f2f' },
     });
     return state.jsLive;
@@ -145,47 +162,74 @@
     $('#jsplugin-live').classList.toggle('hidden', !enable);
   }
 
+  async function playCameraInSlot(cam, slot) {
+    const stream = await api('/api/stream/live', {
+      method: 'POST',
+      body: JSON.stringify(cam),
+    });
+    if (stream.engine === 'hls') {
+      useJsPluginSurface(false);
+      stopHlsSlot(slot);
+      const video = $(`#live-video-${slot}`);
+      video.muted = !state.audioOn;
+      const hls = attachHls(video, stream.url, (err) => setStatus('#live-status', err, true));
+      state.hlsLive.set(slot, hls);
+      $(`#cell-label-${slot}`).textContent = `${cam.name} (Ch ${cam.channel})`;
+    } else if (stream.engine === 'jsplugin') {
+      useJsPluginSurface(true);
+      const jp = ensureJsPluginLive();
+      await jp.JS_Play(stream.accessUrl, {
+        playURL: stream.rtspUrl,
+        mode: 1,
+        auth: stream.auth,
+      }, slot);
+    }
+  }
+
   async function playCamera(cam) {
     setStatus('#live-status', `Requesting live stream for ${cam.name}…`);
     try {
-      const stream = await api('/api/stream/live', {
-        method: 'POST',
-        body: JSON.stringify(cam),
-      });
-      if (stream.engine === 'hls') {
-        useJsPluginSurface(false);
-        const slot = state.selectedSlot;
-        stopHlsSlot(slot);
-        const video = $(`#live-video-${slot}`);
-        video.muted = !state.audioOn;
-        const hls = attachHls(video, stream.url, (err) => setStatus('#live-status', err, true));
-        state.hlsLive.set(slot, hls);
-        $(`#cell-label-${slot}`).textContent = `${cam.name} (Ch ${cam.channel})`;
-      } else if (stream.engine === 'jsplugin') {
-        useJsPluginSurface(true);
-        const jp = ensureJsPluginLive();
-        await jp.JS_Play(stream.accessUrl, {
-          playURL: stream.rtspUrl,
-          mode: 1,
-          auth: stream.auth,
-        }, state.selectedSlot);
-      }
+      await playCameraInSlot(cam, state.selectedSlot);
       setStatus('#live-status', `Window #${state.selectedSlot + 1}: ${cam.name}`);
     } catch (e) {
       setStatus('#live-status', `Failed to start ${cam.name}: ${e.message}`, true);
     }
   }
 
+  async function playAllDeviceChannels(node) {
+    const cams = (node.cameras || []).slice(0, 32);
+    if (cams.length === 0) return;
+    const layouts = [1, 4, 9, 16, 25, 32];
+    const best = layouts.find((l) => cams.length <= l) || 32;
+    state.channelLayout = best;
+    state.selectedSlot = 0;
+    $('#layout-select').value = String(best);
+    renderLiveGrid();
+    setStatus('#live-status', `Starting ${cams.length} channel(s) on ${node.name}…`);
+    let ok = 0;
+    let lastErr = '';
+    for (let i = 0; i < cams.length; i++) {
+      try {
+        await playCameraInSlot(cams[i], i);
+        ok++;
+        setStatus('#live-status', `Playing ${ok}/${cams.length} channels on ${node.name}…`);
+      } catch (e) {
+        lastErr = e.message;
+      }
+    }
+    setStatus(
+      '#live-status',
+      ok === 0 && lastErr ? `Failed to start ${node.name}: ${lastErr}` : `Playing ${ok}/${cams.length} channel(s) on ${node.name}`,
+      ok === 0 && !!lastErr
+    );
+  }
+
   // Live toolbar controls
-  $$('#split-group button').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      $$('#split-group button').forEach((b) => b.classList.remove('active'));
-      btn.classList.add('active');
-      state.split = Number(btn.dataset.split);
-      if (state.selectedSlot >= state.split * state.split) state.selectedSlot = 0;
-      renderLiveGrid();
-      if (state.jsLive) state.jsLive.JS_ArrangeWindow(state.split);
-    });
+  $('#layout-select').addEventListener('change', (e) => {
+    state.channelLayout = Number(e.target.value);
+    if (state.selectedSlot >= state.channelLayout) state.selectedSlot = 0;
+    renderLiveGrid();
+    if (state.jsLive) state.jsLive.JS_ArrangeWindow(Math.min(4, Math.ceil(Math.sqrt(state.channelLayout))));
   });
 
   $('#btn-live-audio').addEventListener('click', () => {
@@ -287,12 +331,21 @@
             <div class="tree-dev-name"></div>
             <div class="tree-dev-sub"></div>
           </div>
+          ${cams.length > 0 ? '<button class="play-all-btn" title="Play All Channels">▶ All</button>' : ''}
           <span class="tree-chevron">${collapsed ? '▶' : '▼'}</span>
         </div>
         <div class="tree-cameras ${collapsed ? 'hidden' : ''}"></div>
       `;
       el.querySelector('.tree-dev-name').textContent = node.name;
       el.querySelector('.tree-dev-sub').textContent = `${node.subtitle ? node.subtitle + ' · ' : ''}${cams.length} ch`;
+
+      const playAllBtn = el.querySelector('.play-all-btn');
+      if (playAllBtn) {
+        playAllBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          playAllDeviceChannels({ ...node, cameras: cams });
+        });
+      }
 
       el.querySelector('.tree-device-header').addEventListener('click', () => {
         if (state.collapsedDevices.has(node.key)) state.collapsedDevices.delete(node.key);
@@ -542,6 +595,36 @@
   // -------------------------------------------------------------------------
   // Real-Time Alerts (SSE)
   // -------------------------------------------------------------------------
+  function friendlyAlertType(t) {
+    const k = String(t || '').toLowerCase();
+    if (k === 'vmd' || k === 'motiondetect') return 'Motion Detection';
+    if (k === 'linedetection') return 'Line Crossing';
+    if (k === 'fielddetection') return 'Intrusion Detection';
+    if (k === 'videoloss') return 'Video Loss';
+    return t || 'Alarm Event';
+  }
+
+  function showToastCard(ev) {
+    const box = $('#toast-container');
+    if (!box) return;
+    const card = document.createElement('div');
+    card.className = 'toast-card';
+    card.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+        <strong>🔔 ${friendlyAlertType(ev.type)} · Ch ${ev.channelId}</strong>
+        <button class="icon-btn" style="padding:2px 6px;font-size:11px;">✕</button>
+      </div>
+      <div class="muted" style="margin-top:4px;">${ev.deviceSerial || ev.cameraName} · ${new Date(ev.time).toLocaleTimeString()}</div>
+    `;
+    const dismiss = () => {
+      card.classList.add('fading-out');
+      setTimeout(() => card.remove(), 350);
+    };
+    card.querySelector('button').addEventListener('click', dismiss);
+    box.prepend(card);
+    setTimeout(dismiss, 5500);
+  }
+
   function renderAlerts() {
     const unread = state.alerts.filter((a) => !a.read).length;
     const badge = $('#alert-badge');
@@ -555,19 +638,26 @@
       return;
     }
     for (const ev of state.alerts) {
-      const row = document.createElement('div');
-      row.className = `alert-row${ev.read ? '' : ' unread'}`;
-      row.innerHTML = `
+      const card = document.createElement('div');
+      card.className = `alert-card${ev.read ? '' : ' unread'}`;
+      card.innerHTML = `
         <div>
-          <div><strong></strong> — <span class="al-cam"></span> (Ch ${ev.channelId})</div>
-          <div class="muted al-meta"></div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <strong></strong>
+            <span class="chip" style="padding:1px 8px;font-size:11px;">Ch ${ev.channelId}</span>
+            <span class="muted al-cam"></span>
+          </div>
+          <div class="muted al-meta" style="margin-top:4px;"></div>
         </div>
-        <button class="btn btn-outline">▶ Playback</button>
+        <div style="display:flex;gap:6px;align-items:center;">
+          <button class="btn btn-outline btn-pb">▶ Playback</button>
+          <button class="icon-btn btn-dismiss" title="Dismiss">✕</button>
+        </div>
       `;
-      row.querySelector('strong').textContent = ev.type;
-      row.querySelector('.al-cam').textContent = ev.cameraName;
-      row.querySelector('.al-meta').textContent = `${new Date(ev.time).toLocaleString()}${ev.description ? ' · ' + ev.description : ''}`;
-      row.querySelector('button').addEventListener('click', () => {
+      card.querySelector('strong').textContent = friendlyAlertType(ev.type);
+      card.querySelector('.al-cam').textContent = ev.deviceSerial || ev.cameraName;
+      card.querySelector('.al-meta').textContent = `${new Date(ev.time).toLocaleString()}${ev.description ? ' · ' + ev.description : ''}`;
+      card.querySelector('.btn-pb').addEventListener('click', () => {
         ev.read = true;
         renderAlerts();
         const cam =
@@ -582,7 +672,14 @@
         switchTab('playback');
         startPlayback(cam, start.toISOString(), end.toISOString());
       });
-      list.appendChild(row);
+      card.querySelector('.btn-dismiss').addEventListener('click', () => {
+        card.classList.add('fading-out');
+        setTimeout(() => {
+          state.alerts = state.alerts.filter((a) => a.id !== ev.id);
+          renderAlerts();
+        }, 280);
+      });
+      list.appendChild(card);
     }
   }
 
@@ -603,8 +700,11 @@
       state.alerts.unshift(ev);
       if (state.alerts.length > 500) state.alerts.length = 500;
       renderAlerts();
-      if (state.settings.notificationsEnabled && window.Notification && Notification.permission === 'granted') {
-        new Notification(`${ev.type} — ${ev.cameraName}`, { body: ev.description || new Date(ev.time).toLocaleString() });
+      if (state.settings.notificationsEnabled) {
+        showToastCard(ev);
+        if (window.Notification && Notification.permission === 'granted') {
+          new Notification(`${friendlyAlertType(ev.type)} — ${ev.cameraName}`, { body: ev.description || new Date(ev.time).toLocaleString() });
+        }
       }
     });
   }

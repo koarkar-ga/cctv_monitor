@@ -33,20 +33,35 @@ class LivePage extends StatefulWidget {
 }
 
 class _LivePageState extends State<LivePage> {
+  static const _layouts = [1, 4, 9, 16, 25, 32];
+
   final _player = JsDecoderController();
   final _searchCtrl = TextEditingController();
   final Map<int, String> _slotLabels = {};
   StreamSubscription<Map<String, dynamic>>? _hpEventSub;
+  Timer? _bwTimer;
+  int _lastRxBytes = 0;
+  double _kbps = 0;
+
   String _query = '';
-  int _split = 2; // 1 => 1x1, 2 => 2x2, 3 => 3x3
+  int _channelLayout = 4; // 1, 4, 9, 16, 25, 32
   int _selectedWnd = 0;
+  String? _selectedDeviceKey;
   bool _audioOn = false;
-  String _status = 'Select a camera from the device tree to start live view';
+  bool _playingBatch = false;
+  String _status = 'Select a device (Play All) or single camera from the tree to start live view';
   bool _isError = false;
 
   bool get _useHpNative =>
       widget.state.settings.mode == ConnectionMode.hikPartnerPro &&
       HpNetSdkService.isSupported;
+
+  int get _jsSplit => switch (_channelLayout) {
+        1 => 1,
+        4 => 2,
+        9 => 3,
+        _ => 4,
+      };
 
   @override
   void initState() {
@@ -60,10 +75,33 @@ class _LivePageState extends State<LivePage> {
         });
       }
     });
+    _startBandwidthMonitor();
+  }
+
+  void _startBandwidthMonitor() {
+    if (!HpNetSdkService.isSupported) return;
+    _bwTimer = Timer.periodic(const Duration(seconds: 1), (_) async {
+      final rx = await widget.state.hpNetSdk.getRxBytes();
+      if (!mounted) return;
+      if (_lastRxBytes > 0 && rx >= _lastRxBytes) {
+        final deltaBytes = rx - _lastRxBytes;
+        setState(() => _kbps = deltaBytes / 1024.0);
+      }
+      _lastRxBytes = rx;
+    });
+  }
+
+  String _formatBandwidth(double kbps) {
+    final mbps = (kbps * 8) / 1024.0;
+    if (mbps >= 1.0) {
+      return '↓ ${mbps.toStringAsFixed(2)} Mbps (${kbps.toStringAsFixed(0)} KB/s)';
+    }
+    return '↓ ${kbps.toStringAsFixed(1)} KB/s';
   }
 
   @override
   void dispose() {
+    _bwTimer?.cancel();
     _hpEventSub?.cancel();
     _searchCtrl.dispose();
     super.dispose();
@@ -72,7 +110,6 @@ class _LivePageState extends State<LivePage> {
   List<_DeviceNode> _buildTree(AppState state) {
     final map = <String, _DeviceNode>{};
 
-    // 1. Seed with known devices (so devices with 0 channels still appear)
     for (final d in state.devices) {
       final k = d.serialNo.isNotEmpty ? d.serialNo : d.id;
       map[k] = _DeviceNode(
@@ -87,7 +124,6 @@ class _LivePageState extends State<LivePage> {
       );
     }
 
-    // 2. Attach cameras to their parent device
     for (final c in state.cameras) {
       final k = c.deviceSerial.isNotEmpty
           ? c.deviceSerial
@@ -105,7 +141,6 @@ class _LivePageState extends State<LivePage> {
       node.cameras.add(c);
     }
 
-    // Sort cameras by channel number inside each device
     for (final node in map.values) {
       node.cameras.sort((a, b) => a.channel.compareTo(b.channel));
     }
@@ -138,49 +173,117 @@ class _LivePageState extends State<LivePage> {
     return filtered;
   }
 
-  Future<void> _playCamera(Camera cam) async {
+  int _bestLayoutFor(int count) {
+    for (final l in _layouts) {
+      if (count <= l) return l;
+    }
+    return 32;
+  }
+
+  Future<void> _playCameraInSlot(Camera cam, int slot) async {
     final s = widget.state.settings;
+    if (s.mode == ConnectionMode.hikPartnerPro) {
+      if (!HpNetSdkService.isSupported) {
+        throw Exception(
+          'Hik-Partner Pro Live View requires HPNetSDK on Windows or Android '
+          '(on macOS, use Hik-Connect for Teams or Hik DeviceGateway).',
+        );
+      }
+      await widget.state.ensureHpNetSdkInitialized();
+      await widget.state.hpNetSdk.startLive(
+        slotId: slot,
+        deviceSerial: cam.deviceSerial,
+        channelNo: cam.channel,
+        streamType: s.streamType == 'main' ? 0 : 1,
+        safeKey: s.hppSafeKey,
+      );
+      _slotLabels[slot] = '${cam.name} (Ch ${cam.channel})';
+    } else if (s.mode == ConnectionMode.hikConnectTeams) {
+      final hlsUrl = await widget.state.hct.getHlsUrl(cam, type: '1');
+      _player.playHls(url: hlsUrl, label: cam.name, wndIndex: slot);
+    } else {
+      final rtspUrl = await widget.state.gateway.getLiveStreamUrl(cam);
+      _player.playLive(
+        accessUrl: s.wsUrl,
+        rtspUrl: rtspUrl,
+        auth: '${s.username}:${s.password}',
+        wndIndex: slot,
+      );
+    }
+  }
+
+  Future<void> _playCamera(Camera cam) async {
     setState(() {
       _status = 'Requesting live stream for ${cam.name}…';
       _isError = false;
     });
     try {
-      if (s.mode == ConnectionMode.hikPartnerPro) {
-        if (!HpNetSdkService.isSupported) {
-          throw Exception(
-            'Hik-Partner Pro Live View requires HPNetSDK on Windows or Android '
-            '(on macOS, use Hik-Connect for Teams or Hik DeviceGateway).',
-          );
-        }
-        await widget.state.ensureHpNetSdkInitialized();
-        await widget.state.hpNetSdk.startLive(
-          slotId: _selectedWnd,
-          deviceSerial: cam.deviceSerial,
-          channelNo: cam.channel,
-          streamType: s.streamType == 'main' ? 0 : 1,
-          safeKey: s.hppSafeKey,
-        );
-        _slotLabels[_selectedWnd] = '${cam.name} (Ch ${cam.channel})';
-      } else if (s.mode == ConnectionMode.hikConnectTeams) {
-        final hlsUrl = await widget.state.hct.getHlsUrl(cam, type: '1');
-        _player.playHls(url: hlsUrl, label: cam.name, wndIndex: _selectedWnd);
-      } else {
-        final rtspUrl = await widget.state.gateway.getLiveStreamUrl(cam);
-        _player.playLive(
-          accessUrl: s.wsUrl,
-          rtspUrl: rtspUrl,
-          auth: '${s.username}:${s.password}',
-          wndIndex: _selectedWnd,
-        );
+      await _playCameraInSlot(cam, _selectedWnd);
+      if (mounted) {
+        setState(() {
+          _status = 'Window #${_selectedWnd + 1}: ${cam.name}';
+          _isError = false;
+        });
       }
-      setState(() {
-        _status = 'Window #${_selectedWnd + 1}: ${cam.name}';
-        _isError = false;
-      });
     } catch (e) {
+      if (mounted) {
+        setState(() {
+          _status = 'Failed to start ${cam.name}: $e';
+          _isError = true;
+        });
+      }
+    }
+  }
+
+  Future<void> _playAllDeviceChannels(_DeviceNode dev) async {
+    if (dev.cameras.isEmpty) return;
+    final cams = dev.cameras.take(32).toList();
+    final targetLayout = _bestLayoutFor(cams.length);
+
+    setState(() {
+      _selectedDeviceKey = dev.key;
+      _channelLayout = targetLayout;
+      _selectedWnd = 0;
+      _playingBatch = true;
+      _status = 'Starting ${cams.length} channel(s) on ${dev.name}…';
+      _isError = false;
+    });
+
+    if (_useHpNative) {
+      await widget.state.hpNetSdk.stopAll();
+      _slotLabels.clear();
+    } else {
+      _player.stopAll();
+      _player.arrange(_jsSplit);
+    }
+
+    // Wait one frame so newly sized grid slots mount their surfaces/HWNDs
+    await Future<void>.delayed(const Duration(milliseconds: 220));
+
+    var started = 0;
+    String? lastErr;
+    for (var i = 0; i < cams.length; i++) {
+      if (!mounted) break;
+      try {
+        await _playCameraInSlot(cams[i], i);
+        started++;
+        if (mounted) {
+          setState(() {
+            _status = 'Playing $started / ${cams.length} channels on ${dev.name}…';
+          });
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+      } catch (e) {
+        lastErr = '$e';
+      }
+    }
+    if (mounted) {
       setState(() {
-        _status = 'Failed to start ${cam.name}: $e';
-        _isError = true;
+        _playingBatch = false;
+        _status = lastErr != null && started == 0
+            ? 'Failed to start ${dev.name}: $lastErr'
+            : 'Playing $started / ${cams.length} channel(s) on ${dev.name}';
+        _isError = started == 0 && lastErr != null;
       });
     }
   }
@@ -192,30 +295,50 @@ class _LivePageState extends State<LivePage> {
       listenable: state,
       builder: (_, _) {
         final nodes = _buildTree(state);
+        final selectedDev = nodes.where((n) => n.key == _selectedDeviceKey).firstOrNull;
+
         return Column(
           children: [
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              child: Row(
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   const Text('Live Monitoring',
                       style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
-                  const SizedBox(width: 12),
-                  Chip(label: Text('Window #${_selectedWnd + 1}')),
-                  const Spacer(),
-                  SegmentedButton<int>(
-                    segments: const [
-                      ButtonSegment(value: 1, label: Text('1×1')),
-                      ButtonSegment(value: 2, label: Text('2×2')),
-                      ButtonSegment(value: 3, label: Text('3×3')),
+                  Chip(label: Text('Win #${_selectedWnd + 1}')),
+                  if (HpNetSdkService.isSupported)
+                    Chip(
+                      avatar: const Icon(Icons.speed, size: 15, color: Colors.lightGreenAccent),
+                      label: Text(
+                        _formatBandwidth(_kbps),
+                        style: const TextStyle(fontSize: 12, fontFeatures: [FontFeature.tabularFigures()]),
+                      ),
+                    ),
+                  if (selectedDev != null && selectedDev.cameras.isNotEmpty)
+                    FilledButton.tonalIcon(
+                      icon: const Icon(Icons.play_arrow, size: 16),
+                      label: Text('Play All (${selectedDev.cameras.take(32).length} ch)'),
+                      onPressed: _playingBatch ? null : () => _playAllDeviceChannels(selectedDev),
+                    ),
+                  DropdownButton<int>(
+                    value: _channelLayout,
+                    underline: const SizedBox.shrink(),
+                    items: [
+                      for (final c in _layouts)
+                        DropdownMenuItem(value: c, child: Text('$c Ch')),
                     ],
-                    selected: {_split},
-                    onSelectionChanged: (v) {
-                      setState(() => _split = v.first);
-                      if (!_useHpNative) _player.arrange(_split);
+                    onChanged: (v) {
+                      if (v == null) return;
+                      setState(() {
+                        _channelLayout = v;
+                        if (_selectedWnd >= v) _selectedWnd = 0;
+                      });
+                      if (!_useHpNative) _player.arrange(_jsSplit);
                     },
                   ),
-                  const SizedBox(width: 8),
                   IconButton(
                     tooltip: _audioOn ? 'Mute' : 'Enable audio',
                     icon: Icon(_audioOn ? Icons.volume_up : Icons.volume_off),
@@ -246,7 +369,7 @@ class _LivePageState extends State<LivePage> {
                           setState(() {
                             _status = path != null
                                 ? 'Snapshot saved: $path'
-                                : 'Snapshot failed on Window #${_selectedWnd + 1}';
+                                : 'Snapshot failed on Win #${_selectedWnd + 1}';
                             _isError = path == null;
                           });
                         }
@@ -292,7 +415,7 @@ class _LivePageState extends State<LivePage> {
               child: Row(
                 children: [
                   SizedBox(
-                    width: 270,
+                    width: 280,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -334,11 +457,17 @@ class _LivePageState extends State<LivePage> {
                                   itemCount: nodes.length,
                                   itemBuilder: (_, i) {
                                     final dev = nodes[i];
+                                    final isDevSel = _selectedDeviceKey == dev.key;
                                     return ExpansionTile(
                                       key: PageStorageKey('dev-${dev.key}'),
-                                      initiallyExpanded: true,
-                                      tilePadding: const EdgeInsets.symmetric(horizontal: 10),
-                                      childrenPadding: const EdgeInsets.only(left: 16),
+                                      initiallyExpanded: i == 0,
+                                      backgroundColor: isDevSel
+                                          ? const Color(0xFFD32F2F).withValues(alpha: 0.08)
+                                          : null,
+                                      tilePadding: const EdgeInsets.symmetric(horizontal: 8),
+                                      childrenPadding: const EdgeInsets.only(left: 14),
+                                      onExpansionChanged: (_) =>
+                                          setState(() => _selectedDeviceKey = dev.key),
                                       leading: Icon(
                                         Icons.router_outlined,
                                         size: 18,
@@ -357,6 +486,19 @@ class _LivePageState extends State<LivePage> {
                                         overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(fontSize: 11),
                                       ),
+                                      trailing: dev.cameras.isEmpty
+                                          ? null
+                                          : IconButton(
+                                              tooltip: 'Play All Channels (${dev.cameras.take(32).length})',
+                                              icon: const Icon(
+                                                Icons.play_circle_fill,
+                                                color: Color(0xFFD32F2F),
+                                                size: 22,
+                                              ),
+                                              onPressed: _playingBatch
+                                                  ? null
+                                                  : () => _playAllDeviceChannels(dev),
+                                            ),
                                       children: dev.cameras.isEmpty
                                           ? const [
                                               Padding(
@@ -393,7 +535,10 @@ class _LivePageState extends State<LivePage> {
                                                     'Ch ${c.channel}',
                                                     style: const TextStyle(fontSize: 11),
                                                   ),
-                                                  onTap: () => _playCamera(c),
+                                                  onTap: () {
+                                                    setState(() => _selectedDeviceKey = dev.key);
+                                                    _playCamera(c);
+                                                  },
                                                 ),
                                             ],
                                     );
@@ -408,7 +553,7 @@ class _LivePageState extends State<LivePage> {
                     child: _useHpNative
                         ? HpNativeVideoGrid(
                             sdk: state.hpNetSdk,
-                            split: _split,
+                            channelLayout: _channelLayout,
                             selectedSlot: _selectedWnd,
                             slotLabels: _slotLabels,
                             onSlotSelected: (w) => setState(() => _selectedWnd = w),
@@ -416,8 +561,8 @@ class _LivePageState extends State<LivePage> {
                         : JsDecoderPlayer(
                             serverBaseUrl: state.assetServer.baseUrl,
                             controller: _player,
-                            initialSplit: _split,
-                            maxSplit: 3,
+                            initialSplit: _jsSplit,
+                            maxSplit: 4,
                             onWindowSelected: (w) => setState(() => _selectedWnd = w),
                             onStatus: (m) => setState(() {
                               _status = m;

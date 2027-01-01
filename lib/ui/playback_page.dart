@@ -18,7 +18,7 @@ class PlaybackPage extends StatefulWidget {
 }
 
 class _PlaybackPageState extends State<PlaybackPage> {
-  static const _pbSlotId = 10;
+  static const _pbSlotId = 100;
 
   final _player = JsDecoderController();
   StreamSubscription<Map<String, dynamic>>? _hpEventSub;
@@ -357,7 +357,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
                     child: _useHpNative
                         ? HpNativeVideoGrid(
                             sdk: widget.state.hpNetSdk,
-                            split: 1,
+                            channelLayout: 1,
                             selectedSlot: 0,
                             slotOffset: _pbSlotId,
                             slotLabels: {

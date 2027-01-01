@@ -2,8 +2,10 @@ package com.hiktpp.hik_tpp_monitor
 
 import android.app.Application
 import android.content.Context
+import android.net.TrafficStats
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.view.SurfaceView
 import android.view.View
 import hik.common.os.hpnetsdk.HPNetSDK
@@ -135,6 +137,12 @@ class HpNetSdkBridge(
 
             "getVersion" -> {
                 result.success(HPNetSDK.getSDKVersion())
+            }
+
+            "getRxBytes" -> {
+                val uidBytes = TrafficStats.getUidRxBytes(Process.myUid())
+                val total = if (uidBytes >= 0) uidBytes else TrafficStats.getTotalRxBytes()
+                result.success(if (total >= 0) total else 0L)
             }
 
             "startLive" -> {

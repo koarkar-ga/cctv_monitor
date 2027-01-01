@@ -69,13 +69,17 @@
             <h1>Live Monitoring</h1>
             <span id="live-window-chip" class="chip">Window #1</span>
             <span id="mode-chip" class="chip chip-muted">Hik-Partner Pro</span>
+            <span id="live-bw-chip" class="chip chip-ok">↓ 0.0 KB/s</span>
           </div>
           <div class="toolbar-right">
-            <div class="segmented" id="split-group">
-              <button data-split="1">1×1</button>
-              <button data-split="2" class="active">2×2</button>
-              <button data-split="3">3×3</button>
-            </div>
+            <select id="layout-select" class="input" title="Channel grid layout">
+              <option value="1">1 Ch (1×1)</option>
+              <option value="4" selected>4 Ch (2×2)</option>
+              <option value="9">9 Ch (3×3)</option>
+              <option value="16">16 Ch (4×4)</option>
+              <option value="25">25 Ch (5×5)</option>
+              <option value="32">32 Ch (8×4)</option>
+            </select>
             <button id="btn-live-audio" class="icon-btn" title="Toggle Audio">🔇</button>
             <button id="btn-live-snap" class="icon-btn" title="Snapshot">📷</button>
             <button id="btn-live-stop" class="icon-btn" title="Stop Selected">⏹️</button>
@@ -343,6 +347,7 @@
     </main>
   </div>
 
+  <div id="toast-container" class="toast-container"></div>
   <script src="/app.js"></script>
 </body>
 </html>
