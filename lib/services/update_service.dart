@@ -34,8 +34,8 @@ class UpdateService {
   UpdateService(this.settings);
   final AppSettings settings;
 
-  static const String currentVersion = '0.2.5';
-  static const int currentBuildNumber = 6;
+  static const String currentVersion = '0.2.6';
+  static const int currentBuildNumber = 7;
   static const _androidChannel = MethodChannel('hik_tpp/updater');
 
   String get _platformKey {
@@ -248,25 +248,57 @@ class UpdateService {
     final tempDir = Directory.systemTemp.path;
     final extractDir = '$tempDir\\hik_tpp_update_extracted';
     final scriptPath = '$tempDir\\hik_tpp_apply_update.ps1';
+    final logPath = '$tempDir\\hik_tpp_update.log';
 
     final script = '''
-\$ErrorActionPreference = "Stop"
-Start-Sleep -Seconds 2
-try { Wait-Process -Id $pid -Timeout 15 -ErrorAction SilentlyContinue } catch {}
-if (Test-Path "$extractDir") { Remove-Item -Recurse -Force "$extractDir" }
-Expand-Archive -Path "$zipPath" -DestinationPath "$extractDir" -Force
-Copy-Item -Path "$extractDir\\*" -Destination "$appDir" -Recurse -Force
-Remove-Item -Recurse -Force "$extractDir" -ErrorAction SilentlyContinue
-Start-Process -FilePath "$exePath"
+\$log = "$logPath"
+"[\$(Get-Date -Format o)] Starting update for PID $pid" | Out-File -FilePath \$log -Encoding utf8
+try {
+  Start-Sleep -Seconds 2
+  try { Wait-Process -Id $pid -Timeout 15 -ErrorAction SilentlyContinue } catch {}
+  # Stop any leftover app or HPNetSDK helper processes holding DLL locks
+  Get-Process -Name "hik_tpp_monitor","CrashServerDamon" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+  Start-Sleep -Seconds 1
+
+  if (Test-Path "$extractDir") {
+    Remove-Item -Recurse -Force "$extractDir" -ErrorAction SilentlyContinue
+  }
+  "[\$(Get-Date -Format o)] Extracting $zipPath -> $extractDir" | Out-File -FilePath \$log -Append -Encoding utf8
+  Expand-Archive -Path "$zipPath" -DestinationPath "$extractDir" -Force
+
+  "[\$(Get-Date -Format o)] Copying files via robocopy -> $appDir" | Out-File -FilePath \$log -Append -Encoding utf8
+  & robocopy "$extractDir" "$appDir" /E /IS /IT /R:8 /W:1 /NFL /NDL /NP | Out-File -FilePath \$log -Append -Encoding utf8
+  \$rc = \$LASTEXITCODE
+  "[\$(Get-Date -Format o)] robocopy exit code: \$rc" | Out-File -FilePath \$log -Append -Encoding utf8
+
+  Remove-Item -Recurse -Force "$extractDir" -ErrorAction SilentlyContinue
+  Remove-Item -Force "$zipPath" -ErrorAction SilentlyContinue
+} catch {
+  "[\$(Get-Date -Format o)] ERROR: \$_" | Out-File -FilePath \$log -Append -Encoding utf8
+} finally {
+  "[\$(Get-Date -Format o)] Relaunching $exePath" | Out-File -FilePath \$log -Append -Encoding utf8
+  Start-Process -FilePath "$exePath" -WorkingDirectory "$appDir"
+}
 ''';
     await File(scriptPath).writeAsString(script);
+    // Use cmd.exe /c start to fully detach from the parent process tree before exit(0)
     await Process.start(
-      'powershell.exe',
-      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', scriptPath],
+      'cmd.exe',
+      [
+        '/c',
+        'start',
+        '""',
+        '/min',
+        'powershell.exe',
+        '-NoProfile',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        scriptPath,
+      ],
       mode: ProcessStartMode.detached,
     );
-    // Give detached updater a moment to spawn, then exit current process so DLLs unlock
-    await Future<void>.delayed(const Duration(milliseconds: 400));
+    await Future<void>.delayed(const Duration(milliseconds: 500));
     exit(0);
   }
 }
