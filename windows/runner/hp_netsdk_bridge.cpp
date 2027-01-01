@@ -1,7 +1,6 @@
 #include "hp_netsdk_bridge.h"
 
 #include <flutter/standard_method_codec.h>
-#include <winsock2.h>
 #include <ws2tcpip.h>
 #include <iphlpapi.h>
 #include <netioapi.h>
