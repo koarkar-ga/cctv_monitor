@@ -11,9 +11,17 @@ bool isSafeKeyError(Object error) {
     '502012',
     '502013',
     '502014',
+    '502015',
+    '502016',
+    '502017',
+    '502018',
+    '502019',
     '380045',
     '380046',
+    '380047',
+    '380048',
     '400035',
+    '400036',
     'encrypt',
     'safekey',
     'safe_key',
@@ -22,6 +30,7 @@ bool isSafeKeyError(Object error) {
     'decryp',
     'secret key',
     'stream password',
+    'stream key',
   ];
   return codes.any(msg.contains);
 }

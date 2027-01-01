@@ -93,10 +93,27 @@ class _LivePageState extends State<LivePage> {
       }
       if (ev['mode'] != 'live') return;
       if (type == 'error') {
+        final errText = 'HPNetSDK error [${ev['code']}]: ${ev['message']}';
         setState(() {
-          _status = 'HPNetSDK error [${ev['code']}]: ${ev['message']}';
+          _status = errText;
           _isError = true;
         });
+        if (isSafeKeyError(errText) &&
+            _activeCamera != null &&
+            _activeCamera!.deviceSerial.isNotEmpty) {
+          final cam = _activeCamera!;
+          showDeviceSafeKeyDialog(
+            context: context,
+            state: widget.state,
+            deviceSerial: cam.deviceSerial,
+            deviceName: cam.name,
+            errorDetail: errText,
+          ).then((newKey) {
+            if (mounted && newKey != null) {
+              _playCamera(cam, allowKeyPrompt: false);
+            }
+          });
+        }
       }
     });
     _startBandwidthMonitor();
@@ -700,17 +717,41 @@ class _LivePageState extends State<LivePage> {
                                     ),
                                     trailing: dev.cameras.isEmpty
                                         ? null
-                                        : IconButton(
-                                            tooltip:
-                                                'Play All Channels (${dev.cameras.take(32).length})',
-                                            icon: const Icon(
-                                              Icons.play_circle_fill,
-                                              color: Color(0xFFD32F2F),
-                                              size: 22,
-                                            ),
-                                            onPressed: _playingBatch
-                                                ? null
-                                                : () => _playAllDeviceChannels(dev),
+                                        : Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              IconButton(
+                                                tooltip: 'Set Stream Key / Verification Code',
+                                                icon: const Icon(
+                                                  Icons.vpn_key_outlined,
+                                                  size: 18,
+                                                  color: Colors.white60,
+                                                ),
+                                                onPressed: () async {
+                                                  final newKey = await showDeviceSafeKeyDialog(
+                                                    context: context,
+                                                    state: widget.state,
+                                                    deviceSerial: dev.key,
+                                                    deviceName: dev.name,
+                                                  );
+                                                  if (mounted && newKey != null) {
+                                                    await _playAllDeviceChannels(dev);
+                                                  }
+                                                },
+                                              ),
+                                              IconButton(
+                                                tooltip:
+                                                    'Play All Channels (${dev.cameras.take(32).length})',
+                                                icon: const Icon(
+                                                  Icons.play_circle_fill,
+                                                  color: Color(0xFFD32F2F),
+                                                  size: 22,
+                                                ),
+                                                onPressed: _playingBatch
+                                                    ? null
+                                                    : () => _playAllDeviceChannels(dev),
+                                              ),
+                                            ],
                                           ),
                                     children: dev.cameras.isEmpty
                                         ? const [
@@ -835,8 +876,43 @@ class _LivePageState extends State<LivePage> {
             Container(
               width: double.infinity,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              color: _isError ? Colors.red.shade900 : Colors.grey.shade900,
-              child: Text(_status, style: const TextStyle(fontSize: 12)),
+              color: _isError ? Colors.red.shade900 : const Color(0xFF121620),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _status,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  ),
+                  if (_isError && _activeCamera != null && _activeCamera!.deviceSerial.isNotEmpty)
+                    TextButton.icon(
+                      style: TextButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        backgroundColor: Colors.black38,
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      icon: const Icon(Icons.vpn_key_outlined, size: 14),
+                      label: const Text('Enter Stream Key', style: TextStyle(fontSize: 11.5)),
+                      onPressed: () async {
+                        final cam = _activeCamera!;
+                        final newKey = await showDeviceSafeKeyDialog(
+                          context: context,
+                          state: widget.state,
+                          deviceSerial: cam.deviceSerial,
+                          deviceName: cam.name,
+                          errorDetail: _status,
+                        );
+                        if (mounted && newKey != null) {
+                          await _playCamera(cam, allowKeyPrompt: false);
+                        }
+                      },
+                    ),
+                ],
+              ),
             ),
           ],
         );

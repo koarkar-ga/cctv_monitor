@@ -12,6 +12,7 @@ class CctvUser {
     required this.role,
     required this.allowedDevices,
     required this.canPlayback,
+    this.canViewReports = false,
     required this.isActive,
     this.isHoAdmin = false,
     this.subscriptionPlan = 'pro',
@@ -26,6 +27,7 @@ class CctvUser {
   final String role; // 'admin' | 'viewer'
   final List<String> allowedDevices; // empty => all devices
   final bool canPlayback;
+  final bool canViewReports;
   final bool isActive;
   final bool isHoAdmin;
   final String subscriptionPlan; // trial | basic | pro | enterprise
@@ -56,6 +58,7 @@ class CctvUser {
         'role': role,
         'allowed_devices': allowedDevices,
         'can_playback': canPlayback,
+        'can_view_reports': canViewReports,
         'is_active': isActive,
         'is_ho_admin': isHoAdmin,
         'subscription_plan': subscriptionPlan,
@@ -74,6 +77,7 @@ class CctvUser {
             .where((e) => e.isNotEmpty)
             .toList(),
         canPlayback: j['can_playback'] != false,
+        canViewReports: j['can_view_reports'] == true,
         isActive: j['is_active'] != false,
         isHoAdmin: j['is_ho_admin'] == true,
         subscriptionPlan: '${j['subscription_plan'] ?? 'pro'}',
@@ -235,6 +239,32 @@ class MsAuthService extends ChangeNotifier {
     } catch (e) {
       return (ok: false, message: 'Login error: $e');
     }
+  }
+
+  /// Fetches renamed device aliases from M2S Admin Dashboard (`GET /api/ccms/device-aliases`).
+  Future<Map<String, String>> fetchDeviceAliases() async {
+    final out = <String, String>{};
+    if (lastCloudConfig?['device_aliases'] is Map) {
+      (lastCloudConfig!['device_aliases'] as Map).forEach((k, v) {
+        final s = '$v'.trim();
+        if (s.isNotEmpty) out['$k'] = s;
+      });
+    }
+    try {
+      final res = await http
+          .get(Uri.parse('$m2sApiBase/ccms/device-aliases'))
+          .timeout(const Duration(seconds: 8));
+      if (res.statusCode == 200) {
+        final body = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
+        if (body['aliases'] is Map) {
+          (body['aliases'] as Map).forEach((k, v) {
+            final s = '$v'.trim();
+            if (s.isNotEmpty) out['$k'] = s;
+          });
+        }
+      }
+    } catch (_) {}
+    return out;
   }
 
   /// Fetches Hik-Partner Pro API credentials & download links managed in M2S Admin Dashboard.

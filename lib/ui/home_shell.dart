@@ -10,6 +10,7 @@ import 'devices_page.dart';
 import 'live_page.dart';
 import 'login_page.dart';
 import 'playback_page.dart';
+import 'reports_page.dart';
 import 'settings_page.dart';
 import 'update_dialog.dart';
 import 'users_page.dart';
@@ -94,6 +95,7 @@ class _HomeShellState extends State<HomeShell> {
         final user = s.auth.currentUser!;
         final isAdmin = user.isAdmin;
         final canPlayback = isAdmin || user.canPlayback;
+        final canReports = isAdmin || user.canViewReports;
         final layoutPref = s.settings.androidLayoutMode;
         final isMobileLayout = layoutPref == 'mobile' ||
             (layoutPref == 'auto' && MediaQuery.sizeOf(context).width < 700);
@@ -108,6 +110,12 @@ class _HomeShellState extends State<HomeShell> {
             const NavigationRailDestination(
               icon: Icon(Icons.history),
               label: Text('Playback'),
+            ),
+          if (canReports)
+            const NavigationRailDestination(
+              icon: Icon(Icons.assessment_outlined),
+              selectedIcon: Icon(Icons.assessment),
+              label: Text('Reports'),
             ),
           NavigationRailDestination(
             icon: Badge(
@@ -144,6 +152,7 @@ class _HomeShellState extends State<HomeShell> {
         final pages = <Widget>[
           LivePage(state: s),
           if (canPlayback) PlaybackPage(state: s),
+          if (canReports) ReportsPage(state: s),
           AlertsPage(state: s),
           if (isAdmin) ...[
             DevicesPage(state: s),
@@ -165,6 +174,36 @@ class _HomeShellState extends State<HomeShell> {
                     builder: (_, _) => NavigationRail(
                       selectedIndex: safeIndex,
                       labelType: NavigationRailLabelType.all,
+                      leading: Padding(
+                        padding: const EdgeInsets.only(top: 10, bottom: 12),
+                        child: Column(
+                          children: [
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(10),
+                              child: Image.asset(
+                                'assets/ccms_icon.png',
+                                width: 34,
+                                height: 34,
+                                errorBuilder: (_, _, _) => const Icon(
+                                  Icons.videocam,
+                                  color: Color(0xFFE53935),
+                                  size: 28,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            const Text(
+                              'CCMS',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 1.0,
+                                color: Colors.white70,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                       onDestinationSelected: (i) {
                         s.hpNetSdk.hideAllSlots();
                         setState(() => _index = i);

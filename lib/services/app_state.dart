@@ -117,6 +117,11 @@ class AppState extends ChangeNotifier {
 
   Future<void> refreshDevicesAndAreas() async {
     try {
+      // Sync renamed device names from M2S Admin Dashboard
+      final cloudAliases = await auth.fetchDeviceAliases();
+      if (cloudAliases.isNotEmpty) {
+        settings.deviceAliases.addAll(cloudAliases);
+      }
       if (settings.mode == ConnectionMode.hikPartnerPro) {
         final raw = await hpp.fetchDevices();
         _allDevices = raw.map(_applyAlias).toList();
