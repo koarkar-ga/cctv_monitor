@@ -10,6 +10,27 @@
   <script src="/websdk/jsPlugin-1.2.0.min.js"></script>
 </head>
 <body>
+  <div id="login-overlay" class="login-overlay hidden">
+    <div class="card login-card">
+      <div class="brand" style="padding:0 0 12px;font-size:18px;">
+        <span class="brand-dot"></span>
+        <span>Hik TPP Monitor — MS Dashboard Login</span>
+      </div>
+      <div class="mode-fields">
+        <label>
+          <span>Username (MS Dashboard / CCTV User)</span>
+          <input id="login-user" class="input" placeholder="Enter username" />
+        </label>
+        <label>
+          <span>Password</span>
+          <input id="login-pass" type="password" class="input" placeholder="Enter password" />
+        </label>
+      </div>
+      <div id="login-error" class="error-banner hidden" style="margin-bottom:10px;border-radius:8px;"></div>
+      <button id="btn-login" class="btn btn-primary" style="width:100%;">Sign In</button>
+    </div>
+  </div>
+
   <div class="app-shell">
     <nav class="nav-rail" aria-label="Primary navigation">
       <div class="brand" title="Hik TPP Monitor">
@@ -26,11 +47,17 @@
         <span class="nav-icon">🔔</span><span>Alerts</span>
         <span id="alert-badge" class="badge hidden">0</span>
       </button>
-      <button class="nav-btn" data-tab="devices" title="Devices">
+      <button class="nav-btn admin-only" data-tab="devices" title="Devices">
         <span class="nav-icon">🖥️</span><span>Devices</span>
       </button>
-      <button class="nav-btn" data-tab="settings" title="Settings">
+      <button class="nav-btn admin-only" data-tab="users" title="CCTV Users">
+        <span class="nav-icon">👥</span><span>Users</span>
+      </button>
+      <button class="nav-btn admin-only" data-tab="settings" title="Settings">
         <span class="nav-icon">⚙️</span><span>Settings</span>
+      </button>
+      <button id="btn-logout" class="nav-btn" style="margin-top:auto;" title="Sign Out">
+        <span class="nav-icon">🚪</span><span id="user-label">Logout</span>
       </button>
     </nav>
 
@@ -171,6 +198,55 @@
         </div>
       </section>
 
+      <!-- ==================== USERS ==================== -->
+      <section id="tab-users" class="tab-panel">
+        <header class="toolbar">
+          <h1>CCTV User Accounts (MS Dashboard)</h1>
+          <button id="btn-users-refresh" class="btn btn-outline">🔄 Refresh</button>
+        </header>
+        <div class="scroll-pane">
+          <div class="card">
+            <h2>Create CCTV User Account</h2>
+            <div class="form-grid">
+              <label>
+                <span>Username *</span>
+                <input id="u-username" class="input" placeholder="e.g. hmawbi_cctv" />
+              </label>
+              <label>
+                <span>Password *</span>
+                <input id="u-password" type="password" class="input" />
+              </label>
+              <label>
+                <span>Full Name / Station Label</span>
+                <input id="u-fullname" class="input" placeholder="e.g. Hmawbi Station Staff" />
+              </label>
+              <label>
+                <span>Role</span>
+                <select id="u-role" class="input">
+                  <option value="viewer">Viewer (Live / Playback / Alerts)</option>
+                  <option value="admin">Admin (Full Access)</option>
+                </select>
+              </label>
+            </div>
+            <label style="flex-direction:row;align-items:center;gap:8px;margin:8px 0;">
+              <input id="u-playback" type="checkbox" checked />
+              <span>Allow Playback</span>
+            </label>
+            <div class="muted" style="margin:8px 0 4px;">Allowed Devices (leave all unchecked for ALL devices):</div>
+            <div id="u-device-checks" class="form-grid"></div>
+            <div class="row-actions">
+              <button id="btn-user-create" class="btn btn-primary">+ Create CCTV User</button>
+              <span id="u-create-status" class="muted"></span>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>Existing CCTV Users (<span id="users-count">0</span>)</h2>
+            <div id="users-table" class="device-list"></div>
+          </div>
+        </div>
+      </section>
+
       <!-- ==================== SETTINGS ==================== -->
       <section id="tab-settings" class="tab-panel">
         <header class="toolbar">
@@ -251,6 +327,11 @@
                 <button data-quality="main">Main stream / HD</button>
               </div>
             </div>
+
+            <label style="flex-direction:row;align-items:center;gap:10px;margin-top:14px;color:var(--text);">
+              <input id="s-notificationsEnabled" type="checkbox" />
+              <span>Enable Browser Alert Notifications <span class="muted">(Default: OFF)</span></span>
+            </label>
 
             <div class="row-actions">
               <button id="btn-save-settings" class="btn btn-primary">💾 Save &amp; Reconnect</button>

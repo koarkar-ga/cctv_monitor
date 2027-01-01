@@ -169,9 +169,25 @@ class HikPartnerProClient {
     return (ok: false, message: 'Add failed: $reason');
   }
 
-  /// `POST /api/hpcgw/v1/device/delete`
-  Future<void> deleteDevice(String deviceId) async {
-    await _post('/api/hpcgw/v1/device/delete', {'id': deviceId});
+  /// Update device display name (cloud API + local alias persistence).
+  Future<void> editDevice({
+    required String deviceId,
+    required String serialNo,
+    required String newName,
+  }) async {
+    final trimmed = newName.trim();
+    if (trimmed.isEmpty) return;
+    try {
+      await _post('/api/hpcgw/v1/device/update', {
+        'id': deviceId,
+        'deviceSerial': serialNo,
+        'deviceName': trimmed,
+      });
+    } catch (_) {
+      // Fall back to local alias if device/API does not allow cloud rename
+    }
+    s.deviceAliases[serialNo.isNotEmpty ? serialNo : deviceId] = trimmed;
+    await s.save();
   }
 
   /// `POST /api/hpcgw/v1/device/camera/list` for each device

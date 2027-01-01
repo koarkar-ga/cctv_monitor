@@ -25,6 +25,7 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   late ConnectionMode _mode = widget.state.settings.mode;
   late String _streamType = widget.state.settings.streamType;
+  late bool _notificationsEnabled = widget.state.settings.notificationsEnabled;
 
   // Hik-Partner Pro
   late final _hppAppKey = TextEditingController(text: widget.state.settings.hppAppKey);
@@ -193,7 +194,15 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ],
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 12),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Enable Desktop Alert Notifications'),
+          subtitle: const Text('Off by default — alerts are still recorded in the Alerts tab'),
+          value: _notificationsEnabled,
+          onChanged: (v) => setState(() => _notificationsEnabled = v),
+        ),
+        const SizedBox(height: 8),
         const Divider(),
         const SizedBox(height: 8),
         const Text(
@@ -231,6 +240,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 s.username = _user.text.trim();
                 s.password = _pass.text;
                 s.streamType = _streamType;
+                s.notificationsEnabled = _notificationsEnabled;
                 s.updateManifestUrl = _updateUrl.text.trim();
                 s.autoCheckUpdates = _autoUpdate;
                 await widget.state.applySettings();

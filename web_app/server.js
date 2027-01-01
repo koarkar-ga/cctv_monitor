@@ -7,7 +7,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 
 const PORT = Number(process.env.PORT || 3080);
-const HOST = process.env.HOST || '0.0.0.0';
+const HOST = process.env.HOST || '';
 
 const ROOT_DIR = __dirname;
 const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
@@ -34,7 +34,71 @@ const defaultSettings = {
   username: 'admin',
   password: '',
   streamType: 'sub', // sub | main
+  notificationsEnabled: false, // Default OFF
+  deviceAliases: {},
 };
+
+// MS Dashboard Supabase (ho_auth + cctv_users)
+const MS_SUPABASE_URL = 'https://zellqsyvjfgnlwredhtt.supabase.co';
+const MS_SUPABASE_KEY = 'sb_publishable_-AUTIjFF1f7h2X71pwgqGw_C7fXkQO3';
+
+async function sbRequest(pathAndQuery, options = {}) {
+  const res = await fetch(`${MS_SUPABASE_URL}/rest/v1/${pathAndQuery}`, {
+    ...options,
+    headers: {
+      apikey: MS_SUPABASE_KEY,
+      Authorization: `Bearer ${MS_SUPABASE_KEY}`,
+      'Content-Type': 'application/json',
+      Prefer: 'return=representation',
+      ...(options.headers || {}),
+    },
+  });
+  const text = await res.text();
+  let json = null;
+  try { json = text ? JSON.parse(text) : null; } catch {}
+  if (!res.ok) throw new Error(json?.message || `Supabase HTTP ${res.status}: ${text.slice(0, 200)}`);
+  return json;
+}
+
+async function msLogin(username, password) {
+  const u = String(username || '').trim();
+  const pw = String(password || '').trim();
+  if (!u || !pw) throw new Error('Username and password are required');
+
+  const cctvRows = await sbRequest(`cctv_users?username=eq.${encodeURIComponent(u)}&limit=1`);
+  if (Array.isArray(cctvRows) && cctvRows.length > 0) {
+    const row = cctvRows[0];
+    if (row.is_active === false) throw new Error('This CCTV account is disabled');
+    if (String(row.password || '') !== pw) throw new Error('Incorrect password');
+    return {
+      id: row.id,
+      username: row.username,
+      full_name: row.full_name || row.username,
+      role: row.role || 'viewer',
+      allowed_devices: Array.isArray(row.allowed_devices) ? row.allowed_devices : [],
+      can_playback: row.can_playback !== false,
+      is_active: row.is_active !== false,
+      is_ho_admin: false,
+    };
+  }
+
+  const hoRows = await sbRequest(`ho_auth?username=eq.${encodeURIComponent(u)}&limit=1`);
+  if (Array.isArray(hoRows) && hoRows.length > 0) {
+    const row = hoRows[0];
+    if (String(row.password || '') !== pw) throw new Error('Incorrect password');
+    return {
+      id: row.id,
+      username: row.username,
+      full_name: `${row.name || row.username} (MS Dashboard Admin)`,
+      role: 'admin',
+      allowed_devices: [],
+      can_playback: true,
+      is_active: true,
+      is_ho_admin: true,
+    };
+  }
+  throw new Error('Username not found in MS Dashboard or CCTV Users');
+}
 
 function loadSettings() {
   try {
@@ -270,15 +334,20 @@ async function fetchInventory() {
     })).filter((a) => a.id);
 
     const devRows = devsRes.data?.rows || [];
-    const devices = devRows.map((d) => ({
-      id: String(d.id ?? ''),
-      name: String(d.deviceName ?? d.deviceSerial ?? ''),
-      serialNo: String(d.deviceSerial ?? '').trim(),
-      category: String(d.deviceCategory ?? '1'),
-      model: String(d.deviceType ?? ''),
-      online: String(d.deviceOnlineStatus ?? 0) === '1',
-      addTime: String(d.deviceAddTime ?? ''),
-    }));
+    const aliases = settings.deviceAliases || {};
+    const devices = devRows.map((d) => {
+      const serial = String(d.deviceSerial ?? '').trim();
+      const id = String(d.id ?? '');
+      return {
+        id,
+        name: aliases[serial] || aliases[id] || String(d.deviceName ?? serial),
+        serialNo: serial,
+        category: String(d.deviceCategory ?? '1'),
+        model: String(d.deviceType ?? ''),
+        online: String(d.deviceOnlineStatus ?? 0) === '1',
+        addTime: String(d.deviceAddTime ?? ''),
+      };
+    });
 
     const cameras = [];
     for (const d of devices) {
@@ -441,20 +510,30 @@ async function addDevice(body) {
   throw new Error('Device Serial Add is supported in Hik-Partner Pro and Hik-Connect for Teams modes');
 }
 
-async function deleteDevice({ deviceId, category = 'encodingDevice' }) {
-  if (!deviceId) throw new Error('deviceId is required');
+async function editDevice({ deviceId, serialNo = '', newName = '' }) {
+  const trimmed = String(newName || '').trim();
+  if (!trimmed) throw new Error('Device name is required');
   if (settings.mode === 'hikPartnerPro') {
-    await hppPost('/api/hpcgw/v1/device/delete', { id: deviceId });
-    return { ok: true };
+    try {
+      await hppPost('/api/hpcgw/v1/device/update', {
+        id: deviceId,
+        deviceSerial: serialNo,
+        deviceName: trimmed,
+      });
+    } catch {}
+  } else if (settings.mode === 'hikConnectTeams') {
+    try {
+      await hctPost('/api/hccgw/resource/v1/devices/update', {
+        deviceInfo: { id: deviceId, name: trimmed },
+      });
+    } catch {}
   }
-  if (settings.mode === 'hikConnectTeams') {
-    await hctPost('/api/hccgw/resource/v1/devices/delete', {
-      deviceID: [deviceId],
-      deviceCategory: category,
-    });
-    return { ok: true };
+  const key = serialNo || deviceId;
+  if (key) {
+    settings.deviceAliases = { ...(settings.deviceAliases || {}), [key]: trimmed };
+    fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2), 'utf8');
   }
-  throw new Error('Delete device is supported in Hik-Partner Pro and Hik-Connect for Teams modes');
+  return { ok: true, message: 'Device updated' };
 }
 
 const pad2 = (n) => String(n).padStart(2, '0');
@@ -703,6 +782,11 @@ async function restartAlertWorker() {
   }
 }
 
+function extractXmlTag(xml, tag) {
+  const m = new RegExp(`<${tag}[^>]*>([^<]*)</${tag}>`, 'i').exec(xml || '');
+  return m ? m[1].trim() : '';
+}
+
 async function pollHppAlerts() {
   if (pollingAlert || settings.mode !== 'hikPartnerPro') return;
   pollingAlert = true;
@@ -716,18 +800,30 @@ async function pollHppAlerts() {
       const serial = String(raw.deviceSerial || '');
       let parsed = {};
       if (typeof raw.alarmData === 'string') {
-        try { parsed = JSON.parse(raw.alarmData); } catch {}
+        const s = raw.alarmData.trim();
+        if (s.startsWith('<')) {
+          parsed = {
+            deviceSerial: extractXmlTag(s, 'deviceSerial') || serial,
+            channelID: Number(extractXmlTag(s, 'channelID') || extractXmlTag(s, 'dynChannelID') || 1),
+            channelName: extractXmlTag(s, 'channelName'),
+            eventType: extractXmlTag(s, 'eventType'),
+            dateTime: extractXmlTag(s, 'dateTime'),
+            eventDescription: extractXmlTag(s, 'eventDescription'),
+          };
+        } else {
+          try { parsed = JSON.parse(s); } catch {}
+        }
       } else if (raw.alarmData && typeof raw.alarmData === 'object') {
         parsed = raw.alarmData;
       }
       pushAlert({
-        id: parsed.id || `${serial}-${Date.now()}-${Math.random()}`,
-        deviceSerial: serial,
+        id: parsed.id || `${serial}-${parsed.eventType || ''}-${parsed.dateTime || Date.now()}-${Math.random()}`,
+        deviceSerial: parsed.deviceSerial || serial,
         channelId: parsed.channelID || parsed.channelNo || 1,
-        cameraName: parsed.channelName || serial || 'Hik-Partner Pro',
+        cameraName: parsed.channelName || parsed.deviceSerial || serial || 'Hik-Partner Pro',
         type: parsed.eventType || parsed.alarmType || `Alarm (${raw.formatType || 'HPP'})`,
         time: parsed.dateTime || new Date().toISOString(),
-        description: parsed.eventDescription || String(raw.alarmData || ''),
+        description: parsed.eventDescription || '',
       });
     }
     if (body.data?.batchId) {
@@ -842,13 +938,59 @@ const server = http.createServer(async (req, res) => {
       const data = await fetchInventory();
       return sendJson(res, 200, data);
     }
+    if (p === '/api/auth/login' && req.method === 'POST') {
+      const body = await readBody(req);
+      const user = await msLogin(body.username, body.password);
+      return sendJson(res, 200, { ok: true, user });
+    }
+    if (p === '/api/users' && req.method === 'GET') {
+      const users = await sbRequest('cctv_users?order=id.desc');
+      return sendJson(res, 200, { users: Array.isArray(users) ? users : [] });
+    }
+    if (p === '/api/users' && req.method === 'POST') {
+      const b = await readBody(req);
+      const created = await sbRequest('cctv_users', {
+        method: 'POST',
+        body: JSON.stringify({
+          username: String(b.username || '').trim(),
+          password: String(b.password || '').trim(),
+          full_name: String(b.full_name || '').trim(),
+          role: b.role === 'admin' ? 'admin' : 'viewer',
+          allowed_devices: Array.isArray(b.allowed_devices) ? b.allowed_devices : [],
+          can_playback: b.can_playback !== false,
+          is_active: true,
+        }),
+      });
+      return sendJson(res, 200, { ok: true, user: created?.[0] || null });
+    }
+    if (p === '/api/users' && req.method === 'PATCH') {
+      const b = await readBody(req);
+      if (!b.id) throw new Error('User id is required');
+      const patch = {
+        full_name: String(b.full_name || '').trim(),
+        role: b.role === 'admin' ? 'admin' : 'viewer',
+        allowed_devices: Array.isArray(b.allowed_devices) ? b.allowed_devices : [],
+        can_playback: b.can_playback !== false,
+        is_active: b.is_active !== false,
+        updated_at: new Date().toISOString(),
+      };
+      if (b.password && String(b.password).trim()) patch.password = String(b.password).trim();
+      const updated = await sbRequest(`cctv_users?id=eq.${encodeURIComponent(b.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      });
+      return sendJson(res, 200, { ok: true, user: updated?.[0] || null });
+    }
     if (p === '/api/devices/add' && req.method === 'POST') {
       const body = await readBody(req);
       return sendJson(res, 200, await addDevice(body));
     }
-    if (p === '/api/devices/delete' && req.method === 'POST') {
+    if (p === '/api/devices/edit' && req.method === 'POST') {
       const body = await readBody(req);
-      return sendJson(res, 200, await deleteDevice(body));
+      return sendJson(res, 200, await editDevice(body));
+    }
+    if (p === '/api/devices/delete' && req.method === 'POST') {
+      return sendJson(res, 403, { error: 'Device deletion is disabled. Only Edit is allowed.' });
     }
     if (p === '/api/stream/live' && req.method === 'POST') {
       const body = await readBody(req);
@@ -902,7 +1044,12 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, HOST, () => {
-  console.log(`Hik TPP Web Monitor running at http://localhost:${PORT}`);
+const onListen = () => {
+  console.log(`Hik TPP Web Monitor running at http://localhost:${PORT} and http://127.0.0.1:${PORT}`);
   restartAlertWorker();
-});
+};
+if (HOST) {
+  server.listen(PORT, HOST, onListen);
+} else {
+  server.listen(PORT, onListen);
+}

@@ -2,11 +2,14 @@
   'use strict';
 
   const state = {
+    user: null,
     settings: {},
     areas: [],
+    allDevices: [],
     devices: [],
     cameras: [],
     alerts: [],
+    users: [],
     split: 2,
     selectedSlot: 0,
     audioOn: false,
@@ -489,20 +492,21 @@
             <div class="muted"></div>
           </div>
         </div>
-        <button class="btn btn-danger">Delete</button>
+        <button class="btn btn-outline">Edit</button>
       `;
       row.querySelector('.tree-dev-name').textContent = d.name || d.serialNo;
       row.querySelector('.muted').textContent = `${d.serialNo}${d.model ? ' · ' + d.model : ''}`;
-      row.querySelector('.btn-danger').addEventListener('click', async () => {
-        if (!confirm(`Delete device ${d.name || d.serialNo}?`)) return;
+      row.querySelector('.btn-outline').addEventListener('click', async () => {
+        const nextName = prompt(`Edit device name (${d.serialNo}):`, d.name || d.serialNo);
+        if (!nextName || !nextName.trim()) return;
         try {
-          await api('/api/devices/delete', {
+          await api('/api/devices/edit', {
             method: 'POST',
-            body: JSON.stringify({ deviceId: d.id, category: d.category }),
+            body: JSON.stringify({ deviceId: d.id, serialNo: d.serialNo, newName: nextName.trim() }),
           });
           await loadInventory();
         } catch (e) {
-          alert(`Delete failed: ${e.message}`);
+          alert(`Edit failed: ${e.message}`);
         }
       });
       table.appendChild(row);
@@ -599,7 +603,7 @@
       state.alerts.unshift(ev);
       if (state.alerts.length > 500) state.alerts.length = 500;
       renderAlerts();
-      if (window.Notification && Notification.permission === 'granted') {
+      if (state.settings.notificationsEnabled && window.Notification && Notification.permission === 'granted') {
         new Notification(`${ev.type} — ${ev.cameraName}`, { body: ev.description || new Date(ev.time).toLocaleString() });
       }
     });
@@ -658,17 +662,23 @@
     $('#s-wsUrl').value = state.settings.wsUrl || 'ws://127.0.0.1:7681';
     $('#s-username').value = state.settings.username || 'admin';
     $('#s-password').value = state.settings.password || '';
+    $('#s-notificationsEnabled').checked = !!state.settings.notificationsEnabled;
   }
 
   $('#btn-save-settings').addEventListener('click', async () => {
     const st = $('#settings-status');
     st.textContent = 'Saving…';
     try {
+      const notifOn = $('#s-notificationsEnabled').checked;
+      if (notifOn && window.Notification && Notification.permission === 'default') {
+        Notification.requestPermission();
+      }
       await api('/api/settings', {
         method: 'POST',
         body: JSON.stringify({
           mode: selectedMode,
           streamType: selectedQuality,
+          notificationsEnabled: notifOn,
           hppAppKey: $('#s-hppAppKey').value.trim(),
           hppSecretKey: $('#s-hppSecretKey').value.trim(),
           hctRegionUrl: $('#s-hctRegionUrl').value,
@@ -681,6 +691,7 @@
           password: $('#s-password').value,
         }),
       });
+      state.settings.notificationsEnabled = notifOn;
       st.textContent = 'Saved & reconnecting…';
       await loadInventory();
       st.textContent = 'Connected!';
@@ -690,6 +701,147 @@
   });
 
   // -------------------------------------------------------------------------
+  // MS Dashboard Auth & CCTV Users Management
+  // -------------------------------------------------------------------------
+  function isAdminUser() {
+    return !!(state.user && (state.user.role === 'admin' || state.user.is_ho_admin));
+  }
+
+  function canAccessDevice(serial) {
+    if (!state.user || isAdminUser()) return true;
+    const list = state.user.allowed_devices || [];
+    return list.length === 0 || list.includes(serial);
+  }
+
+  function applyAuthUi() {
+    const loggedIn = !!state.user;
+    $('#login-overlay').classList.toggle('hidden', loggedIn);
+    if (!loggedIn) return;
+    $('#user-label').textContent = state.user.username || 'Logout';
+    const admin = isAdminUser();
+    $$('.admin-only').forEach((el) => el.classList.toggle('hidden', !admin));
+    const pbBtn = $('.nav-btn[data-tab="playback"]');
+    if (pbBtn) pbBtn.classList.toggle('hidden', !admin && state.user.can_playback === false);
+  }
+
+  async function doLogin() {
+    const errEl = $('#login-error');
+    errEl.classList.add('hidden');
+    try {
+      const res = await api('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({
+          username: $('#login-user').value.trim(),
+          password: $('#login-pass').value.trim(),
+        }),
+      });
+      state.user = res.user;
+      localStorage.setItem('ms_cctv_user', JSON.stringify(state.user));
+      applyAuthUi();
+      await loadInventory();
+      if (isAdminUser()) await loadUsers();
+    } catch (e) {
+      errEl.textContent = e.message;
+      errEl.classList.remove('hidden');
+    }
+  }
+
+  $('#btn-login').addEventListener('click', doLogin);
+  $('#login-pass').addEventListener('keydown', (e) => { if (e.key === 'Enter') doLogin(); });
+  $('#btn-logout').addEventListener('click', () => {
+    state.user = null;
+    localStorage.removeItem('ms_cctv_user');
+    stopAllHlsLive();
+    stopPlayback();
+    applyAuthUi();
+  });
+
+  function renderUserDeviceChecks() {
+    const box = $('#u-device-checks');
+    if (!box) return;
+    box.innerHTML = '';
+    for (const d of state.allDevices) {
+      const lbl = document.createElement('label');
+      lbl.style.flexDirection = 'row';
+      lbl.style.alignItems = 'center';
+      lbl.style.gap = '6px';
+      lbl.innerHTML = `<input type="checkbox" value="${d.serialNo}" /><span>${d.name} (${d.serialNo})</span>`;
+      box.appendChild(lbl);
+    }
+  }
+
+  async function loadUsers() {
+    if (!isAdminUser()) return;
+    try {
+      const { users = [] } = await api('/api/users');
+      state.users = users;
+      $('#users-count').textContent = String(users.length);
+      const table = $('#users-table');
+      table.innerHTML = '';
+      if (users.length === 0) {
+        table.innerHTML = '<div class="muted">No CCTV user accounts yet.</div>';
+        return;
+      }
+      for (const u of users) {
+        const row = document.createElement('div');
+        row.className = 'device-row';
+        const scope = u.role === 'admin' || !(u.allowed_devices?.length) ? 'All Devices' : `${u.allowed_devices.length} device(s)`;
+        row.innerHTML = `
+          <div>
+            <div class="tree-dev-name"></div>
+            <div class="muted"></div>
+          </div>
+          <button class="btn btn-outline">${u.is_active === false ? 'Enable' : 'Disable'}</button>
+        `;
+        row.querySelector('.tree-dev-name').textContent = `${u.username}${u.full_name ? ' (' + u.full_name + ')' : ''}`;
+        row.querySelector('.muted').textContent = `Role: ${String(u.role || 'viewer').toUpperCase()} · Access: ${scope} · Playback: ${u.can_playback !== false ? 'Yes' : 'No'} · ${u.is_active === false ? 'Disabled' : 'Active'}`;
+        row.querySelector('button').addEventListener('click', async () => {
+          await api('/api/users', {
+            method: 'PATCH',
+            body: JSON.stringify({
+              id: u.id,
+              full_name: u.full_name || '',
+              role: u.role || 'viewer',
+              allowed_devices: u.allowed_devices || [],
+              can_playback: u.can_playback !== false,
+              is_active: u.is_active === false,
+            }),
+          });
+          await loadUsers();
+        });
+        table.appendChild(row);
+      }
+    } catch {}
+  }
+
+  $('#btn-user-create').addEventListener('click', async () => {
+    const st = $('#u-create-status');
+    st.textContent = 'Creating…';
+    try {
+      const checked = $$('#u-device-checks input:checked').map((i) => i.value);
+      await api('/api/users', {
+        method: 'POST',
+        body: JSON.stringify({
+          username: $('#u-username').value.trim(),
+          password: $('#u-password').value.trim(),
+          full_name: $('#u-fullname').value.trim(),
+          role: $('#u-role').value,
+          can_playback: $('#u-playback').checked,
+          allowed_devices: $('#u-role').value === 'admin' ? [] : checked,
+        }),
+      });
+      $('#u-username').value = '';
+      $('#u-password').value = '';
+      $('#u-fullname').value = '';
+      st.textContent = 'Created!';
+      await loadUsers();
+    } catch (e) {
+      st.textContent = `Error: ${e.message}`;
+    }
+  });
+  $('#btn-users-refresh').addEventListener('click', loadUsers);
+
+  // -------------------------------------------------------------------------
   // Inventory Loader & Init
   // -------------------------------------------------------------------------
   async function loadInventory() {
@@ -697,8 +849,9 @@
     try {
       const inv = await api('/api/inventory');
       state.areas = inv.areas || [];
-      state.devices = inv.devices || [];
-      state.cameras = inv.cameras || [];
+      state.allDevices = inv.devices || [];
+      state.devices = state.allDevices.filter((d) => canAccessDevice(d.serialNo));
+      state.cameras = (inv.cameras || []).filter((c) => canAccessDevice(c.deviceSerial));
       errEl.classList.add('hidden');
       errEl.textContent = '';
     } catch (e) {
@@ -708,16 +861,25 @@
     renderDeviceTree();
     renderPlaybackSelectors();
     renderDevicesPage();
+    renderUserDeviceChecks();
   }
 
   async function init() {
     renderLiveGrid();
+    try {
+      const saved = localStorage.getItem('ms_cctv_user');
+      if (saved) state.user = JSON.parse(saved);
+    } catch {}
+    applyAuthUi();
     await loadSettings();
     const alertData = await api('/api/alerts').catch(() => ({ events: [] }));
     state.alerts = alertData.events || [];
     renderAlerts();
     connectAlertsSse();
-    await loadInventory();
+    if (state.user) {
+      await loadInventory();
+      if (isAdminUser()) await loadUsers();
+    }
   }
 
   init();

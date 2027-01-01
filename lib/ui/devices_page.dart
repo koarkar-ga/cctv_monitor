@@ -129,31 +129,63 @@ class _DevicesPageState extends State<DevicesPage> {
     }
   }
 
-  Future<void> _deleteDevice(HikDevice d) async {
-    final confirm = await showDialog<bool>(
+  Future<void> _editDevice(HikDevice d) async {
+    final nameCtrl = TextEditingController(text: d.name);
+    final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Delete device?'),
-        content: Text('Remove "${d.name}" (${d.serialNo}) from Hik-Connect for Teams?'),
+        title: const Text('Edit Device'),
+        content: SizedBox(
+          width: 400,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Serial No: ${d.serialNo}',
+                  style: const TextStyle(fontSize: 12.5, color: Colors.white70)),
+              const SizedBox(height: 10),
+              TextField(
+                controller: nameCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Device Name *',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Delete')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
         ],
       ),
     );
-    if (confirm != true) return;
+    if (ok != true || nameCtrl.text.trim().isEmpty) return;
     setState(() => _busy = true);
     try {
       if (widget.state.settings.mode == ConnectionMode.hikPartnerPro) {
-        await widget.state.hpp.deleteDevice(d.id);
+        await widget.state.hpp.editDevice(
+          deviceId: d.id,
+          serialNo: d.serialNo,
+          newName: nameCtrl.text.trim(),
+        );
       } else {
-        await widget.state.hct.deleteDevice(d.id, category: d.category);
+        await widget.state.hct.editDevice(
+          deviceId: d.id,
+          serialNo: d.serialNo,
+          newName: nameCtrl.text.trim(),
+        );
       }
       await widget.state.refreshAll();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Device updated')),
+        );
+      }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Delete error: $e'), backgroundColor: Colors.red.shade800),
+          SnackBar(content: Text('Edit error: $e'), backgroundColor: Colors.red.shade800),
         );
       }
     } finally {
@@ -232,9 +264,9 @@ class _DevicesPageState extends State<DevicesPage> {
                               '  ·  ${d.online ? 'Online' : 'Offline'}',
                             ),
                             trailing: IconButton(
-                              tooltip: 'Delete device',
-                              icon: const Icon(Icons.delete_outline),
-                              onPressed: _busy ? null : () => _deleteDevice(d),
+                              tooltip: 'Edit device',
+                              icon: const Icon(Icons.edit_outlined),
+                              onPressed: _busy ? null : () => _editDevice(d),
                             ),
                           );
                         },

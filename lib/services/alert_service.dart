@@ -280,6 +280,7 @@ class AlertService extends ChangeNotifier {
     events.insert(0, e);
     if (events.length > 500) events.removeRange(500, events.length);
     if (notifyDesktop &&
+        settings.notificationsEnabled &&
         !kIsWeb &&
         (Platform.isMacOS || Platform.isWindows || Platform.isLinux)) {
       LocalNotification(

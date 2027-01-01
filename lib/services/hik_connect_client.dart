@@ -174,12 +174,23 @@ class HikConnectClient {
     );
   }
 
-  /// `POST /api/hccgw/resource/v1/devices/delete`
-  Future<void> deleteDevice(String deviceId, {String category = 'encodingDevice'}) async {
-    await _post('/api/hccgw/resource/v1/devices/delete', {
-      'deviceID': [deviceId],
-      'deviceCategory': category,
-    });
+  /// Update device display name (cloud API + local alias persistence).
+  Future<void> editDevice({
+    required String deviceId,
+    required String serialNo,
+    required String newName,
+  }) async {
+    final trimmed = newName.trim();
+    if (trimmed.isEmpty) return;
+    try {
+      await _post('/api/hccgw/resource/v1/devices/update', {
+        'deviceInfo': {'id': deviceId, 'name': trimmed},
+      });
+    } catch (_) {
+      // Fall back to local alias if API rejects rename
+    }
+    s.deviceAliases[serialNo.isNotEmpty ? serialNo : deviceId] = trimmed;
+    await s.save();
   }
 
   /// `POST /api/hccgw/resource/v1/areas/cameras/get`

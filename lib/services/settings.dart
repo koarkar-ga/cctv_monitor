@@ -26,9 +26,11 @@ class AppSettings extends ChangeNotifier {
   String password = '';
 
   String streamType = 'sub'; // main | sub
+  bool notificationsEnabled = false; // Default OFF
   String updateManifestUrl =
       'https://itstorage.sgp1.digitaloceanspaces.com/hik-tpp-monitor/latest.json';
   bool autoCheckUpdates = true;
+  Map<String, String> deviceAliases = {};
   List<Camera> manualCameras = [];
 
   Future<void> load() async {
@@ -54,8 +56,15 @@ class AppSettings extends ChangeNotifier {
     username = p.getString('username') ?? username;
     password = p.getString('password') ?? password;
     streamType = p.getString('streamType') ?? streamType;
+    notificationsEnabled = p.getBool('notificationsEnabled') ?? false;
     updateManifestUrl = p.getString('updateManifestUrl') ?? updateManifestUrl;
     autoCheckUpdates = p.getBool('autoCheckUpdates') ?? autoCheckUpdates;
+
+    final rawAliases = p.getString('deviceAliases');
+    if (rawAliases != null) {
+      deviceAliases = (jsonDecode(rawAliases) as Map<String, dynamic>)
+          .map((k, v) => MapEntry(k, '$v'));
+    }
 
     final raw = p.getString('manualCameras');
     if (raw != null) {
@@ -88,8 +97,10 @@ class AppSettings extends ChangeNotifier {
     await p.setString('username', username);
     await p.setString('password', password);
     await p.setString('streamType', streamType);
+    await p.setBool('notificationsEnabled', notificationsEnabled);
     await p.setString('updateManifestUrl', updateManifestUrl);
     await p.setBool('autoCheckUpdates', autoCheckUpdates);
+    await p.setString('deviceAliases', jsonEncode(deviceAliases));
     await p.setString(
       'manualCameras',
       jsonEncode(manualCameras.map((c) => c.toJson()).toList()),

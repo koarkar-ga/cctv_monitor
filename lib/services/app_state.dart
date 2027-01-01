@@ -7,6 +7,7 @@ import 'hik_connect_client.dart';
 import 'hik_partner_pro_client.dart';
 import 'hp_netsdk_service.dart';
 import 'local_asset_server.dart';
+import 'ms_auth_service.dart';
 import 'settings.dart';
 import 'update_service.dart';
 
@@ -24,18 +25,35 @@ class AppState extends ChangeNotifier {
   late final hct = HikConnectClient(settings);
   late final hpp = HikPartnerProClient(settings);
   final hpNetSdk = HpNetSdkService();
+  final auth = MsAuthService();
   late final updater = UpdateService(settings);
   late final alerts = AlertService(settings, gateway, hct, hpp);
 
-  List<Camera> cameras = [];
-  List<HikDevice> devices = [];
+  List<Camera> _allCameras = [];
+  List<HikDevice> _allDevices = [];
   List<HikArea> areas = [];
   String? cameraError;
   final playbackRequest = ValueNotifier<PlaybackRequest?>(null);
 
+  List<HikDevice> get allDevices => _allDevices;
+
+  List<HikDevice> get devices {
+    final u = auth.currentUser;
+    if (u == null) return _allDevices;
+    return _allDevices.where((d) => u.canAccessDevice(d.serialNo)).toList();
+  }
+
+  List<Camera> get cameras {
+    final u = auth.currentUser;
+    if (u == null) return _allCameras;
+    return _allCameras.where((c) => u.canAccessDevice(c.deviceSerial)).toList();
+  }
+
   Future<void> init() async {
     await assetServer.start();
     await settings.load();
+    await auth.loadSession();
+    auth.addListener(notifyListeners);
     await refreshAll();
     alerts.start();
   }
@@ -49,7 +67,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> refreshCameras() async {
     try {
-      cameras = switch (settings.mode) {
+      _allCameras = switch (settings.mode) {
         ConnectionMode.hikPartnerPro => await hpp.fetchCameras(),
         ConnectionMode.hikConnectTeams => await hct.fetchCameras(),
         ConnectionMode.deviceGateway => await gateway.fetchCameras(),
@@ -64,10 +82,12 @@ class AppState extends ChangeNotifier {
   Future<void> refreshDevicesAndAreas() async {
     try {
       if (settings.mode == ConnectionMode.hikPartnerPro) {
-        devices = await hpp.fetchDevices();
+        final raw = await hpp.fetchDevices();
+        _allDevices = raw.map(_applyAlias).toList();
         areas = await hpp.fetchSites();
       } else if (settings.mode == ConnectionMode.hikConnectTeams) {
-        devices = await hct.fetchDevices();
+        final raw = await hct.fetchDevices();
+        _allDevices = raw.map(_applyAlias).toList();
         areas = await hct.fetchAreas();
       }
       cameraError = null;
@@ -75,6 +95,20 @@ class AppState extends ChangeNotifier {
       cameraError = '$e';
     }
     notifyListeners();
+  }
+
+  HikDevice _applyAlias(HikDevice d) {
+    final alias = settings.deviceAliases[d.serialNo] ?? settings.deviceAliases[d.id];
+    if (alias == null || alias.trim().isEmpty) return d;
+    return HikDevice(
+      id: d.id,
+      name: alias,
+      serialNo: d.serialNo,
+      category: d.category,
+      model: d.model,
+      online: d.online,
+      addTime: d.addTime,
+    );
   }
 
   Future<void> applySettings() async {
@@ -142,6 +176,7 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
+    auth.removeListener(notifyListeners);
     alerts.dispose();
     hpNetSdk.dispose();
     assetServer.stop();
