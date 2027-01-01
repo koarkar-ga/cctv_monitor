@@ -753,6 +753,10 @@ function stopAlertWorker() {
 async function restartAlertWorker() {
   stopAlertWorker();
   alertState.lastError = null;
+  if (!settings.notificationsEnabled) {
+    broadcast('status', { connected: false, lastHeartbeat: null, lastError: null });
+    return;
+  }
   if (settings.mode === 'hikPartnerPro') {
     if (!settings.hppAppKey || !settings.hppSecretKey) return;
     try {

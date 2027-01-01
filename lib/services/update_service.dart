@@ -34,8 +34,8 @@ class UpdateService {
   UpdateService(this.settings);
   final AppSettings settings;
 
-  static const String currentVersion = '0.2.3';
-  static const int currentBuildNumber = 4;
+  static const String currentVersion = '0.2.4';
+  static const int currentBuildNumber = 5;
   static const _androidChannel = MethodChannel('hik_tpp/updater');
 
   String get _platformKey {

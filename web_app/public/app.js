@@ -665,6 +665,23 @@
     $('#s-notificationsEnabled').checked = !!state.settings.notificationsEnabled;
   }
 
+  $('#s-notificationsEnabled').addEventListener('change', async () => {
+    const notifOn = $('#s-notificationsEnabled').checked;
+    state.settings.notificationsEnabled = notifOn;
+    if (notifOn && window.Notification && Notification.permission === 'default') {
+      Notification.requestPermission();
+    }
+    try {
+      await api('/api/settings', {
+        method: 'POST',
+        body: JSON.stringify({ notificationsEnabled: notifOn }),
+      });
+      $('#settings-status').textContent = notifOn ? 'Notifications enabled' : 'Notifications disabled';
+    } catch (e) {
+      $('#settings-status').textContent = `Error: ${e.message}`;
+    }
+  });
+
   $('#btn-save-settings').addEventListener('click', async () => {
     const st = $('#settings-status');
     st.textContent = 'Saving…';

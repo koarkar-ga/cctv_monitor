@@ -43,6 +43,11 @@ class AlertService extends ChangeNotifier {
 
   void start() {
     stop();
+    if (!settings.notificationsEnabled) {
+      lastError = null;
+      if (!_disposed) notifyListeners();
+      return;
+    }
     _running = true;
     if (settings.mode == ConnectionMode.hikPartnerPro) {
       _startHppAlerts();

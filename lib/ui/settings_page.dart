@@ -197,10 +197,19 @@ class _SettingsPageState extends State<SettingsPage> {
         const SizedBox(height: 12),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
-          title: const Text('Enable Desktop Alert Notifications'),
-          subtitle: const Text('Off by default — alerts are still recorded in the Alerts tab'),
+          title: const Text('Enable Alert Notifications'),
+          subtitle: const Text('Disabled by default — turn on to subscribe to real-time alerts & popups'),
           value: _notificationsEnabled,
-          onChanged: (v) => setState(() => _notificationsEnabled = v),
+          onChanged: (v) async {
+            setState(() => _notificationsEnabled = v);
+            s.notificationsEnabled = v;
+            await s.save();
+            if (v) {
+              widget.state.alerts.start();
+            } else {
+              widget.state.alerts.stop();
+            }
+          },
         ),
         const SizedBox(height: 8),
         const Divider(),
