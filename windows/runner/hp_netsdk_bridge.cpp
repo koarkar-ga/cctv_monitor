@@ -144,6 +144,13 @@ HpNetSdkBridge::HpNetSdkBridge(flutter::BinaryMessenger* messenger,
                                HWND parent_hwnd)
     : parent_hwnd_(parent_hwnd) {
   RegisterSlotWindowClass(&HpNetSdkBridge::SlotWndProc);
+  if (parent_hwnd_ && IsWindow(parent_hwnd_)) {
+    // Prevent Flutter's FLUTTERVIEW from painting over child HPNetSDK video HWNDs
+    LONG_PTR style = GetWindowLongPtrW(parent_hwnd_, GWL_STYLE);
+    if ((style & WS_CLIPCHILDREN) == 0) {
+      SetWindowLongPtrW(parent_hwnd_, GWL_STYLE, style | WS_CLIPCHILDREN);
+    }
+  }
   channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
       messenger, "hik_tpp/hp_netsdk",
       &flutter::StandardMethodCodec::GetInstance());
@@ -155,6 +162,10 @@ HpNetSdkBridge::HpNetSdkBridge(flutter::BinaryMessenger* messenger,
 
 LRESULT CALLBACK HpNetSdkBridge::SlotWndProc(HWND hwnd, UINT msg,
                                              WPARAM wparam, LPARAM lparam) {
+  if (msg == WM_ERASEBKGND) {
+    // Prevent GDI background erase flicker between decoded video frames
+    return 1;
+  }
   if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK) {
     auto* self = reinterpret_cast<HpNetSdkBridge*>(
         GetWindowLongPtrW(hwnd, GWLP_USERDATA));

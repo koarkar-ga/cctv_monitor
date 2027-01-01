@@ -267,6 +267,11 @@ class _HpNativeVideoGridState extends State<HpNativeVideoGrid> {
     required bool isPlaying,
     required bool compact,
   }) {
+    // When actively playing on Windows, keep a static black surface behind the native HWND
+    // (no 60fps spinner animation that would cause FlutterView repaints/flicker).
+    if (isPlaying) {
+      return const ColoredBox(color: Color(0xFF0A0C10));
+    }
     if (camera == null) {
       return Container(
         color: const Color(0xFF0A0C10),
