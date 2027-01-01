@@ -75,6 +75,10 @@ class HpNetSdkBridge(
     private val playbackPlayers = ConcurrentHashMap<Int, HPNetPlaybackPlayer>()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val executor = Executors.newCachedThreadPool()
+    @Volatile
+    private var currentDownloadPath: String = ""
+    @Volatile
+    private var downloadActive: Boolean = false
 
     private val methodChannel = MethodChannel(messenger, "hik_tpp/hp_netsdk")
     private val eventChannel = EventChannel(messenger, "hik_tpp/hp_netsdk_events")
@@ -402,6 +406,8 @@ class HpNetSdkBridge(
                     ?: application.cacheDir
                 val outDir = File(baseDir, "hik_clips").apply { mkdirs() }
                 val filePath = File(outDir, "clip_${serial}_ch${ch}_${System.currentTimeMillis()}.mp4").absolutePath
+                currentDownloadPath = filePath
+                downloadActive = true
                 val startCal = Calendar.getInstance().apply { timeInMillis = startMs }
                 val endCal = Calendar.getInstance().apply { timeInMillis = endMs }
                 DownloadFileManager.startDownloadFile(
@@ -413,17 +419,26 @@ class HpNetSdkBridge(
                     filePath,
                     object : DownloadFileResultCallback {
                         override fun onSuccess(downloadFilePath: String) {
+                            downloadActive = false
                             mainHandler.post { result.success(downloadFilePath) }
                         }
 
                         override fun onError(errorCode: String) {
+                            downloadActive = false
                             mainHandler.post { result.error("DOWNLOAD_FAILED", "Error code: $errorCode", null) }
                         }
                     },
                 )
             }
 
+            "getDownloadProgress" -> {
+                val f = if (currentDownloadPath.isNotEmpty()) File(currentDownloadPath) else null
+                val bytes = if (f != null && f.exists()) f.length() else 0L
+                result.success(mapOf("bytes" to bytes, "active" to downloadActive))
+            }
+
             "stopDownload" -> {
+                downloadActive = false
                 try { DownloadFileManager.stopDownloadFile() } catch (_: Exception) {}
                 result.success(true)
             }

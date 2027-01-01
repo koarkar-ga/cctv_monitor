@@ -252,6 +252,18 @@ class HpNetSdkService {
     });
   }
 
+  Future<({int bytes, bool active})> getDownloadProgress() async {
+    if (!isSupported) return (bytes: 0, active: false);
+    try {
+      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>('getDownloadProgress');
+      final bytes = (res?['bytes'] as num?)?.toInt() ?? 0;
+      final active = res?['active'] == true;
+      return (bytes: bytes, active: active);
+    } catch (_) {
+      return (bytes: 0, active: false);
+    }
+  }
+
   Future<void> stopDownload() async {
     if (!isSupported) return;
     await _channel.invokeMethod('stopDownload');

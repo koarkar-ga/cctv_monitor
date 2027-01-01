@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../models/models.dart';
 import '../services/hp_netsdk_service.dart';
 
 /// Native HPNetSDK video grid for Windows (Win32 child HWND) and Android (SurfaceView PlatformView).
@@ -15,6 +16,10 @@ class HpNativeVideoGrid extends StatefulWidget {
     required this.channelLayout, // 1, 4, 9, 16, 25, 32
     required this.selectedSlot,
     required this.slotLabels,
+    this.slotCameras = const {},
+    this.playingSlots = const {},
+    this.thumbnailProvider,
+    this.onPlaySlot,
     this.slotOffset = 0,
     this.onSlotSelected,
   });
@@ -23,6 +28,10 @@ class HpNativeVideoGrid extends StatefulWidget {
   final int channelLayout;
   final int selectedSlot; // relative index 0..(channelLayout - 1)
   final Map<int, String> slotLabels; // keyed by global slotId (slotOffset + i)
+  final Map<int, Camera> slotCameras; // keyed by global slotId
+  final Set<int> playingSlots; // global slotIds actively streaming
+  final String? Function(Camera cam)? thumbnailProvider;
+  final void Function(int relativeSlot, Camera cam)? onPlaySlot;
   final int slotOffset;
   final ValueChanged<int>? onSlotSelected;
 
@@ -159,17 +168,29 @@ class _HpNativeVideoGridState extends State<HpNativeVideoGrid> {
                       ),
                       Expanded(
                         child: !kIsWeb && Platform.isAndroid
-                            ? AndroidView(
-                                key: ValueKey('hp-surface-$slotId'),
-                                viewType: 'hik_tpp/hp_surface_view',
-                                creationParams: {'slotId': slotId},
-                                creationParamsCodec: const StandardMessageCodec(),
+                            ? Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  AndroidView(
+                                    key: ValueKey('hp-surface-$slotId'),
+                                    viewType: 'hik_tpp/hp_surface_view',
+                                    creationParams: {'slotId': slotId},
+                                    creationParamsCodec: const StandardMessageCodec(),
+                                  ),
+                                  if (!widget.playingSlots.contains(slotId))
+                                    _buildSlotPlaceholder(
+                                      relativeSlot: i,
+                                      camera: widget.slotCameras[slotId],
+                                      isPlaying: false,
+                                      compact: count >= 9,
+                                    ),
+                                ],
                               )
-                            : Center(
-                                child: Text(
-                                  count >= 16 ? '#${i + 1}' : 'HPNetSDK Surface #${i + 1}',
-                                  style: const TextStyle(fontSize: 10, color: Colors.white30),
-                                ),
+                            : _buildSlotPlaceholder(
+                                relativeSlot: i,
+                                camera: widget.slotCameras[slotId],
+                                isPlaying: widget.playingSlots.contains(slotId),
+                                compact: count >= 9,
                               ),
                       ),
                     ],
@@ -179,6 +200,137 @@ class _HpNativeVideoGridState extends State<HpNativeVideoGrid> {
             },
           );
         },
+      ),
+    );
+  }
+
+  Widget _buildSlotPlaceholder({
+    required int relativeSlot,
+    required Camera? camera,
+    required bool isPlaying,
+    required bool compact,
+  }) {
+    if (camera == null) {
+      return Container(
+        color: const Color(0xFF0A0C10),
+        alignment: Alignment.center,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              padding: EdgeInsets.all(compact ? 10 : 14),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: Colors.white.withValues(alpha: 0.05),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+              ),
+              child: Icon(
+                Icons.videocam_outlined,
+                size: compact ? 22 : 32,
+                color: Colors.white38,
+              ),
+            ),
+            SizedBox(height: compact ? 6 : 10),
+            Text(
+              'Select Camera',
+              style: TextStyle(
+                fontSize: compact ? 11 : 12.5,
+                color: Colors.white38,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final thumbSrc = (widget.thumbnailProvider?.call(camera) ?? camera.thumbnailUrl).trim();
+    Widget? bgImage;
+    if (thumbSrc.startsWith('http://') || thumbSrc.startsWith('https://')) {
+      bgImage = Image.network(
+        thumbSrc,
+        fit: BoxFit.cover,
+        gaplessPlayback: true,
+        errorBuilder: (_, _, _) => const SizedBox.shrink(),
+      );
+    } else if (!kIsWeb && thumbSrc.isNotEmpty && File(thumbSrc).existsSync()) {
+      bgImage = Image.file(
+        File(thumbSrc),
+        fit: BoxFit.cover,
+        gaplessPlayback: true,
+        errorBuilder: (_, _, _) => const SizedBox.shrink(),
+      );
+    }
+
+    return Container(
+      color: const Color(0xFF0A0C10),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (bgImage != null)
+            Opacity(
+              opacity: isPlaying ? 0.35 : 0.6,
+              child: bgImage,
+            ),
+          Container(
+            decoration: BoxDecoration(
+              gradient: RadialGradient(
+                colors: [
+                  Colors.black.withValues(alpha: 0.2),
+                  Colors.black.withValues(alpha: 0.72),
+                ],
+              ),
+            ),
+          ),
+          Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (isPlaying)
+                  SizedBox(
+                    width: compact ? 22 : 28,
+                    height: compact ? 22 : 28,
+                    child: const CircularProgressIndicator(
+                      strokeWidth: 2.2,
+                      color: Color(0xFFD32F2F),
+                    ),
+                  )
+                else
+                  Material(
+                    color: const Color(0xFFD32F2F).withValues(alpha: 0.9),
+                    shape: const CircleBorder(),
+                    elevation: 4,
+                    child: InkWell(
+                      customBorder: const CircleBorder(),
+                      onTap: () => widget.onPlaySlot?.call(relativeSlot, camera),
+                      child: Padding(
+                        padding: EdgeInsets.all(compact ? 8 : 12),
+                        child: Icon(
+                          Icons.play_arrow_rounded,
+                          color: Colors.white,
+                          size: compact ? 24 : 34,
+                        ),
+                      ),
+                    ),
+                  ),
+                SizedBox(height: compact ? 5 : 8),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Text(
+                    '${camera.name} · Ch ${camera.channel}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: compact ? 10.5 : 12,
+                      color: Colors.white70,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

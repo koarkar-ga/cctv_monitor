@@ -31,6 +31,9 @@ class _PlaybackPageState extends State<PlaybackPage> {
   List<RecordingSegment> _segments = [];
   bool _searching = false;
   bool _downloading = false;
+  int _downloadPercent = 0;
+  int _downloadBytes = 0;
+  Timer? _dlTimer;
   bool _audioOn = false;
   bool _isPlaying = false;
   bool _paused = false;
@@ -60,6 +63,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
 
   @override
   void dispose() {
+    _dlTimer?.cancel();
     _hpEventSub?.cancel();
     widget.state.playbackRequest.removeListener(_onRequest);
     super.dispose();
@@ -284,12 +288,38 @@ class _PlaybackPageState extends State<PlaybackPage> {
       return;
     }
 
+    final durationSec = cutEnd.difference(cutStart).inSeconds.clamp(5, 3600);
+    final expectedBytes = durationSec * 160 * 1024; // ~1.3 Mbps H.264/H.265 estimate
+
     setState(() {
       _downloading = true;
+      _downloadPercent = 1;
+      _downloadBytes = 0;
       _status =
-          'Downloading clip ${DateFormat('HH:mm:ss').format(cutStart)} – ${DateFormat('HH:mm:ss').format(cutEnd)}…';
+          'Downloading clip ${DateFormat('HH:mm:ss').format(cutStart)} – ${DateFormat('HH:mm:ss').format(cutEnd)} (1%)…';
       _isError = false;
     });
+
+    _dlTimer?.cancel();
+    _dlTimer = Timer.periodic(const Duration(milliseconds: 400), (_) async {
+      if (!mounted || !_downloading) return;
+      final prog = await widget.state.hpNetSdk.getDownloadProgress();
+      if (!mounted || !_downloading) return;
+      final bytes = prog.bytes;
+      int pct = _downloadPercent;
+      if (bytes > 0) {
+        pct = ((bytes / expectedBytes) * 100).round().clamp(1, 96);
+      } else if (pct < 15) {
+        pct += 1;
+      }
+      final mb = (bytes / (1024 * 1024)).toStringAsFixed(2);
+      setState(() {
+        _downloadBytes = bytes;
+        _downloadPercent = pct;
+        _status = 'Downloading clip… $pct% ($mb MB)';
+      });
+    });
+
     try {
       await widget.state.ensureHpNetSdkInitialized();
       final savedPath = await widget.state.hpNetSdk.downloadClip(
@@ -299,15 +329,18 @@ class _PlaybackPageState extends State<PlaybackPage> {
         end: cutEnd,
         safeKey: widget.state.settings.hppSafeKey,
       );
+      _dlTimer?.cancel();
       if (mounted) {
         setState(() {
+          _downloadPercent = savedPath != null ? 100 : 0;
           _status = savedPath != null
-              ? 'Clip downloaded: $savedPath'
+              ? 'Clip downloaded (100%): $savedPath'
               : 'Clip download returned no file';
           _isError = savedPath == null;
         });
       }
     } catch (e) {
+      _dlTimer?.cancel();
       if (mounted) {
         setState(() {
           _status = 'Download failed: $e';
@@ -315,6 +348,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
         });
       }
     } finally {
+      _dlTimer?.cancel();
       if (mounted) setState(() => _downloading = false);
     }
   }
@@ -505,16 +539,19 @@ class _PlaybackPageState extends State<PlaybackPage> {
                         widget.state.hpNetSdk.zoomPlayback(_pbSlotId, factor);
                       },
                     ),
-                  // Cut & Download button
+                  // Cut & Download button with live percentage
                   FilledButton.tonalIcon(
                     icon: _downloading
-                        ? const SizedBox(
-                            width: 14,
-                            height: 14,
-                            child: CircularProgressIndicator(strokeWidth: 2),
+                        ? SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                              value: _downloadPercent / 100.0,
+                              strokeWidth: 2.2,
+                            ),
                           )
                         : const Icon(Icons.content_cut, size: 16),
-                    label: const Text('Cut & Download'),
+                    label: Text(_downloading ? 'Downloading $_downloadPercent%' : 'Cut & Download'),
                     onPressed: _camera == null || _downloading ? null : _showCutDownloadDialog,
                   ),
                   IconButton(
@@ -593,6 +630,18 @@ class _PlaybackPageState extends State<PlaybackPage> {
                             channelLayout: 1,
                             selectedSlot: 0,
                             slotOffset: _pbSlotId,
+                            slotCameras: {
+                              _pbSlotId: ?_camera,
+                            },
+                            playingSlots: {
+                              if (_isPlaying) _pbSlotId,
+                            },
+                            thumbnailProvider: widget.state.thumbnailFor,
+                            onPlaySlot: (_, _) {
+                              if (_camera != null) {
+                                _playByTime(_fromSec(sliderVal), _at(_to));
+                              }
+                            },
                             slotLabels: {
                               if (_camera != null)
                                 _pbSlotId: _isPlaying
@@ -660,6 +709,63 @@ class _PlaybackPageState extends State<PlaybackPage> {
                 ],
               ),
             ),
+            if (_downloading)
+              Container(
+                color: const Color(0xFF1A202C),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                child: Row(
+                  children: [
+                    const Icon(Icons.downloading, size: 16, color: Colors.lightGreenAccent),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                'Cutting & Downloading MP4 (${(_downloadBytes / (1024 * 1024)).toStringAsFixed(2)} MB)',
+                                style: const TextStyle(fontSize: 11.5, color: Colors.white),
+                              ),
+                              Text(
+                                '$_downloadPercent%',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.lightGreenAccent,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(4),
+                            child: LinearProgressIndicator(
+                              value: _downloadPercent / 100.0,
+                              minHeight: 5,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    IconButton(
+                      tooltip: 'Cancel download',
+                      icon: const Icon(Icons.close, size: 18),
+                      onPressed: () {
+                        _dlTimer?.cancel();
+                        widget.state.hpNetSdk.stopDownload();
+                        setState(() {
+                          _downloading = false;
+                          _status = 'Download cancelled';
+                        });
+                      },
+                    ),
+                  ],
+                ),
+              ),
             Container(
               width: double.infinity,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),

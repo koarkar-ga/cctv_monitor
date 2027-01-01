@@ -6,6 +6,7 @@
 #include <flutter/method_channel.h>
 #include <windows.h>
 
+#include <atomic>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -45,6 +46,12 @@ class HpNetSdkBridge {
   std::map<int, SlotRect> slot_rects_;
   std::map<int, int> live_handles_;
   std::map<int, int> playback_handles_;
+
+  std::mutex download_mutex_;
+  std::string download_path_;
+  int download_handle_ = -1;
+  std::atomic<int64_t> download_bytes_{0};
+  std::atomic<bool> download_active_{false};
 };
 
 #endif  // RUNNER_HP_NETSDK_BRIDGE_H_

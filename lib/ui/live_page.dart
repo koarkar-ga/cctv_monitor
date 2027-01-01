@@ -38,6 +38,8 @@ class _LivePageState extends State<LivePage> {
   final _player = JsDecoderController();
   final _searchCtrl = TextEditingController();
   final Map<int, String> _slotLabels = {};
+  final Map<int, Camera> _slotCameras = {};
+  final Set<int> _playingSlots = {};
   StreamSubscription<Map<String, dynamic>>? _hpEventSub;
   Timer? _bwTimer;
   int _lastRxBytes = 0;
@@ -207,6 +209,8 @@ class _LivePageState extends State<LivePage> {
         safeKey: s.hppSafeKey,
       );
       _slotLabels[slot] = '${cam.name} (Ch ${cam.channel})';
+      _slotCameras[slot] = cam;
+      _playingSlots.add(slot);
       // Capture a thumbnail frame once the stream decodes
       Future<void>.delayed(const Duration(milliseconds: 2500), () async {
         if (!mounted) return;
@@ -303,6 +307,8 @@ class _LivePageState extends State<LivePage> {
     if (_useHpNative) {
       await widget.state.hpNetSdk.stopAll();
       _slotLabels.clear();
+      _slotCameras.clear();
+      _playingSlots.clear();
     } else {
       _player.stopAll();
       _player.arrange(_jsSplit);
@@ -476,7 +482,9 @@ class _LivePageState extends State<LivePage> {
                     onPressed: () {
                       if (_useHpNative) {
                         widget.state.hpNetSdk.stopLive(_selectedWnd);
-                        setState(() => _slotLabels.remove(_selectedWnd));
+                        setState(() {
+                          _playingSlots.remove(_selectedWnd);
+                        });
                       } else {
                         _player.stop(_selectedWnd);
                       }
@@ -490,6 +498,8 @@ class _LivePageState extends State<LivePage> {
                         widget.state.hpNetSdk.stopAll();
                         setState(() {
                           _slotLabels.clear();
+                          _slotCameras.clear();
+                          _playingSlots.clear();
                           _pagedCameras = [];
                           _currentPage = 0;
                         });
@@ -666,7 +676,14 @@ class _LivePageState extends State<LivePage> {
                               channelLayout: _channelLayout,
                               selectedSlot: _selectedWnd,
                               slotLabels: _slotLabels,
+                              slotCameras: _slotCameras,
+                              playingSlots: _playingSlots,
+                              thumbnailProvider: state.thumbnailFor,
                               onSlotSelected: (w) => setState(() => _selectedWnd = w),
+                              onPlaySlot: (w, cam) {
+                                setState(() => _selectedWnd = w);
+                                _playCamera(cam);
+                              },
                             )
                           : JsDecoderPlayer(
                               serverBaseUrl: state.assetServer.baseUrl,

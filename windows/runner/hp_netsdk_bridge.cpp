@@ -108,13 +108,17 @@ struct DownloadContext {
   std::condition_variable cv;
   bool done = false;
   bool failed = false;
+  std::atomic<int64_t>* bytes_counter = nullptr;
 };
 
 void CALLBACK DownloadDoneCallback(int /*iDownloadHandle*/, int iType,
                                    int iSubType, char* const /*pData*/,
-                                   int /*iLen*/, void* pUser) {
+                                   int iLen, void* pUser) {
   auto* ctx = static_cast<DownloadContext*>(pUser);
   if (!ctx) return;
+  if (iLen > 0 && ctx->bytes_counter) {
+    ctx->bytes_counter->fetch_add(static_cast<int64_t>(iLen));
+  }
   if (iType == 1 && (iSubType == INS_DOWNLOAD_STOP || iSubType == INS_DOWNLOAD_EXCEPTION)) {
     std::lock_guard<std::mutex> lock(ctx->mtx);
     ctx->failed = (iSubType == INS_DOWNLOAD_EXCEPTION);
@@ -652,11 +656,20 @@ void HpNetSdkBridge::HandleMethodCall(
                            std::to_string(ch) + "_" + std::to_string(ts) +
                            ".mp4";
 
+    {
+      std::lock_guard<std::mutex> lock(download_mutex_);
+      download_path_ = out_path;
+      download_handle_ = -1;
+    }
+    download_bytes_.store(0);
+    download_active_.store(true);
+
     auto shared_result = std::shared_ptr<
         flutter::MethodResult<flutter::EncodableValue>>(std::move(result));
-    std::thread([serial, ch, start_str, stop_str, safe_key, out_path,
+    std::thread([this, serial, ch, start_str, stop_str, safe_key, out_path,
                  shared_result]() {
       DownloadContext ctx;
+      ctx.bytes_counter = &download_bytes_;
       HPNet_DOWNLOAD_PARAM param{};
       param.iChannelNo = ch;
       param.pDataCallBack = DownloadDoneCallback;
@@ -667,17 +680,27 @@ void HpNetSdkBridge::HandleMethodCall(
 
       int h = HPNet_StartDownloadFile(serial.c_str(), &param, &ctx);
       if (h < 0) {
+        download_active_.store(false);
         shared_result->Error("DOWNLOAD_FAILED",
                              "HPNet_StartDownloadFile failed, error=" +
                                  std::to_string(HPNet_GetLastError()));
         return;
       }
       {
+        std::lock_guard<std::mutex> lock(download_mutex_);
+        download_handle_ = h;
+      }
+      {
         std::unique_lock<std::mutex> lock(ctx.mtx);
-        ctx.cv.wait_for(lock, std::chrono::seconds(120),
+        ctx.cv.wait_for(lock, std::chrono::seconds(180),
                         [&ctx]() { return ctx.done; });
       }
       HPNet_StopDownloadFile(h);
+      {
+        std::lock_guard<std::mutex> lock(download_mutex_);
+        if (download_handle_ == h) download_handle_ = -1;
+      }
+      download_active_.store(false);
       if (ctx.failed) {
         shared_result->Error("DOWNLOAD_FAILED", "Download interrupted/failed");
         return;
@@ -687,7 +710,41 @@ void HpNetSdkBridge::HandleMethodCall(
     return;
   }
 
+  if (method == "getDownloadProgress") {
+    int64_t bytes = download_bytes_.load();
+    std::string path;
+    {
+      std::lock_guard<std::mutex> lock(download_mutex_);
+      path = download_path_;
+    }
+    if (!path.empty()) {
+      WIN32_FILE_ATTRIBUTE_DATA fad{};
+      if (GetFileAttributesExA(path.c_str(), GetFileExInfoStandard, &fad)) {
+        LARGE_INTEGER li{};
+        li.HighPart = static_cast<LONG>(fad.nFileSizeHigh);
+        li.LowPart = fad.nFileSizeLow;
+        if (li.QuadPart > bytes) bytes = li.QuadPart;
+      }
+    }
+    flutter::EncodableMap out;
+    out[flutter::EncodableValue("bytes")] = flutter::EncodableValue(bytes);
+    out[flutter::EncodableValue("active")] =
+        flutter::EncodableValue(download_active_.load());
+    result->Success(flutter::EncodableValue(out));
+    return;
+  }
+
   if (method == "stopDownload") {
+    int h = -1;
+    {
+      std::lock_guard<std::mutex> lock(download_mutex_);
+      h = download_handle_;
+      download_handle_ = -1;
+    }
+    if (h >= 0) {
+      HPNet_StopDownloadFile(h);
+    }
+    download_active_.store(false);
     result->Success(flutter::EncodableValue(true));
     return;
   }

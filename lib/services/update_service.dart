@@ -34,8 +34,8 @@ class UpdateService {
   UpdateService(this.settings);
   final AppSettings settings;
 
-  static const String currentVersion = '0.2.9';
-  static const int currentBuildNumber = 10;
+  static const String currentVersion = '0.2.10';
+  static const int currentBuildNumber = 11;
   static const _androidChannel = MethodChannel('hik_tpp/updater');
 
   String get _platformKey {
@@ -244,58 +244,109 @@ class UpdateService {
 
   Future<void> _applyWindowsZipUpdate(String zipPath) async {
     final exePath = Platform.resolvedExecutable;
-    final appDir = File(exePath).parent.path;
-    final tempDir = Directory.systemTemp.path;
+    final appDir = File(exePath).parent.path.replaceAll(RegExp(r'\\+$'), '');
+    final tempDir = Directory.systemTemp.path.replaceAll(RegExp(r'\\+$'), '');
     final extractDir = '$tempDir\\hik_tpp_update_extracted';
     final scriptPath = '$tempDir\\hik_tpp_apply_update.ps1';
+    final batPath = '$tempDir\\hik_tpp_apply_update.cmd';
     final logPath = '$tempDir\\hik_tpp_update.log';
 
     final script = '''
-\$log = "$logPath"
-"[\$(Get-Date -Format o)] Starting update for PID $pid" | Out-File -FilePath \$log -Encoding utf8
+param([switch]\$Elevated)
+\$ErrorActionPreference = 'Stop'
+\$log = '$logPath'
+\$zip = '$zipPath'
+\$extract = '$extractDir'
+\$appDir = '$appDir'
+\$exe = '$exePath'
+
+function Write-Log([string]\$msg) {
+  "[\$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] \$msg" | Out-File -FilePath \$log -Append -Encoding utf8
+}
+
+"=== Hik TPP Monitor Updater ===" | Out-File -FilePath \$log -Encoding utf8
+Write-Log "PID=$pid AppDir=\$appDir Zip=\$zip Elevated=\$Elevated"
+
+# Test write permission to appDir; self-elevate via UAC if installed under Program Files
+try {
+  \$probe = Join-Path \$appDir '.hik_update_probe'
+  [System.IO.File]::WriteAllText(\$probe, 'ok')
+  Remove-Item -Force \$probe -ErrorAction SilentlyContinue
+} catch {
+  if (-not \$Elevated) {
+    Write-Log "AppDir not writable without elevation; relaunching with RunAs..."
+    Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',\$PSCommandPath,'-Elevated')
+    exit 0
+  }
+  Write-Log "ERROR: AppDir still not writable even when elevated: \$_"
+}
+
 try {
   Start-Sleep -Seconds 2
-  try { Wait-Process -Id $pid -Timeout 15 -ErrorAction SilentlyContinue } catch {}
-  # Stop any leftover app or HPNetSDK helper processes holding DLL locks
-  Get-Process -Name "hik_tpp_monitor","CrashServerDamon" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-  Start-Sleep -Seconds 1
+  try { Wait-Process -Id $pid -Timeout 12 -ErrorAction SilentlyContinue } catch {}
+  Get-Process -Name 'hik_tpp_monitor','CrashServerDamon' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 
-  if (Test-Path "$extractDir") {
-    Remove-Item -Recurse -Force "$extractDir" -ErrorAction SilentlyContinue
+  # Wait up to 15 seconds for exe file lock to release
+  for (\$i = 0; \$i -lt 30; \$i++) {
+    try {
+      \$fs = [System.IO.File]::Open(\$exe, 'Open', 'ReadWrite', 'None')
+      \$fs.Close()
+      break
+    } catch {
+      Start-Sleep -Milliseconds 500
+    }
   }
-  "[\$(Get-Date -Format o)] Extracting $zipPath -> $extractDir" | Out-File -FilePath \$log -Append -Encoding utf8
-  Expand-Archive -Path "$zipPath" -DestinationPath "$extractDir" -Force
 
-  "[\$(Get-Date -Format o)] Copying files via robocopy -> $appDir" | Out-File -FilePath \$log -Append -Encoding utf8
-  & robocopy "$extractDir" "$appDir" /E /IS /IT /R:8 /W:1 /NFL /NDL /NP | Out-File -FilePath \$log -Append -Encoding utf8
+  if (Test-Path \$extract) {
+    Remove-Item -Recurse -Force \$extract -ErrorAction SilentlyContinue
+  }
+  New-Item -ItemType Directory -Force -Path \$extract | Out-Null
+
+  Write-Log "Extracting \$zip -> \$extract"
+  try {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [System.IO.Compression.ZipFile]::ExtractToDirectory(\$zip, \$extract)
+  } catch {
+    Write-Log "ZipFile failed (\$_), falling back to Expand-Archive"
+    Expand-Archive -Path \$zip -DestinationPath \$extract -Force
+  }
+
+  # Auto-detect root folder containing hik_tpp_monitor.exe
+  \$srcDir = \$extract
+  if (-not (Test-Path (Join-Path \$srcDir 'hik_tpp_monitor.exe'))) {
+    \$found = Get-ChildItem -Path \$extract -Filter 'hik_tpp_monitor.exe' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (\$found) { \$srcDir = \$found.DirectoryName }
+  }
+  Write-Log "Source dir: \$srcDir"
+
+  # Copy all updated files using robocopy first, then Copy-Item for any remaining
+  & robocopy "\$srcDir" "\$appDir" /E /IS /IT /R:8 /W:1 /NFL /NDL /NP | Out-File -FilePath \$log -Append -Encoding utf8
   \$rc = \$LASTEXITCODE
-  "[\$(Get-Date -Format o)] robocopy exit code: \$rc" | Out-File -FilePath \$log -Append -Encoding utf8
+  Write-Log "robocopy exit code: \$rc"
+  if (\$rc -ge 8) {
+    Write-Log "robocopy reported error (\$rc), retrying with Copy-Item -Force..."
+    Copy-Item -Path (Join-Path \$srcDir '*') -Destination \$appDir -Recurse -Force
+  }
 
-  Remove-Item -Recurse -Force "$extractDir" -ErrorAction SilentlyContinue
-  Remove-Item -Force "$zipPath" -ErrorAction SilentlyContinue
+  Remove-Item -Recurse -Force \$extract -ErrorAction SilentlyContinue
+  Remove-Item -Force \$zip -ErrorAction SilentlyContinue
+  Write-Log "Update copy finished successfully."
 } catch {
-  "[\$(Get-Date -Format o)] ERROR: \$_" | Out-File -FilePath \$log -Append -Encoding utf8
+  Write-Log "ERROR: \$_"
 } finally {
-  "[\$(Get-Date -Format o)] Relaunching $exePath" | Out-File -FilePath \$log -Append -Encoding utf8
-  Start-Process -FilePath "$exePath" -WorkingDirectory "$appDir"
+  Write-Log "Relaunching \$exe"
+  Start-Process -FilePath \$exe -WorkingDirectory \$appDir
 }
 ''';
+
+    final bat = '@echo off\r\n'
+        'start "" /min powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$scriptPath"\r\n';
+
     await File(scriptPath).writeAsString(script);
-    // Use cmd.exe /c start to fully detach from the parent process tree before exit(0)
+    await File(batPath).writeAsString(bat);
     await Process.start(
       'cmd.exe',
-      [
-        '/c',
-        'start',
-        '""',
-        '/min',
-        'powershell.exe',
-        '-NoProfile',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-File',
-        scriptPath,
-      ],
+      ['/c', batPath],
       mode: ProcessStartMode.detached,
     );
     await Future<void>.delayed(const Duration(milliseconds: 500));
