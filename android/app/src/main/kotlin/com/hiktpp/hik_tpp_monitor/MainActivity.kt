@@ -15,7 +15,11 @@ class MainActivity : FlutterActivity() {
         updaterBridge = AppUpdaterBridge(this, messenger)
         flutterEngine.platformViewsController.registry.registerViewFactory(
             "hik_tpp/hp_surface_view",
-            HpNetSurfaceViewFactory(bridge.surfaces) { slotId -> bridge.disposeSlot(slotId) },
+            HpNetSurfaceViewFactory(
+                bridge.surfaces,
+                { slotId -> bridge.disposeSlot(slotId) },
+                { type, slotId -> bridge.emitSlotEvent(type, slotId) },
+            ),
         )
     }
 

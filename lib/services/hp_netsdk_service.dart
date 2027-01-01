@@ -16,11 +16,26 @@ class HpNetSdkService {
   static bool get isSupported => !kIsWeb && (Platform.isAndroid || Platform.isWindows);
 
   bool _initialized = false;
+  bool _handlerAttached = false;
   String? _lastInitKey;
   StreamSubscription<dynamic>? _eventSub;
 
   final _eventController = StreamController<Map<String, dynamic>>.broadcast();
-  Stream<Map<String, dynamic>> get events => _eventController.stream;
+  Stream<Map<String, dynamic>> get events {
+    _ensureMethodHandler();
+    return _eventController.stream;
+  }
+
+  void _ensureMethodHandler() {
+    if (_handlerAttached || kIsWeb || !Platform.isWindows) return;
+    _handlerAttached = true;
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'onNativeEvent' && call.arguments is Map) {
+        final raw = call.arguments as Map;
+        _eventController.add(raw.map((k, v) => MapEntry('$k', v)));
+      }
+    });
+  }
 
   void _ensureEventStream() {
     if (_eventSub != null || kIsWeb || !Platform.isAndroid) return;

@@ -48,6 +48,7 @@ class _LivePageState extends State<LivePage> {
   String _query = '';
   int _channelLayout = 4; // 1 (1x1), 4 (2x2), 9 (3x3 max)
   int _selectedWnd = 0;
+  int? _fullscreenSlot;
   String? _selectedDeviceKey;
   Camera? _activeCamera;
   List<Camera> _pagedCameras = [];
@@ -78,8 +79,19 @@ class _LivePageState extends State<LivePage> {
   void initState() {
     super.initState();
     _hpEventSub = widget.state.hpNetSdk.events.listen((ev) {
-      if (!mounted || ev['mode'] != 'live') return;
-      if (ev['type'] == 'error') {
+      if (!mounted) return;
+      final type = ev['type'];
+      final slotId = (ev['slotId'] as num?)?.toInt();
+      if (type == 'slotClick' && slotId != null && slotId >= 0 && slotId < 9) {
+        setState(() => _selectedWnd = slotId);
+        return;
+      }
+      if (type == 'slotDoubleClick' && slotId != null && slotId >= 0 && slotId < 9) {
+        _toggleFullscreen(slotId);
+        return;
+      }
+      if (ev['mode'] != 'live') return;
+      if (type == 'error') {
         setState(() {
           _status = 'HPNetSDK error [${ev['code']}]: ${ev['message']}';
           _isError = true;
@@ -87,6 +99,17 @@ class _LivePageState extends State<LivePage> {
       }
     });
     _startBandwidthMonitor();
+  }
+
+  void _toggleFullscreen(int slot) {
+    setState(() {
+      if (_fullscreenSlot == slot) {
+        _fullscreenSlot = null;
+      } else {
+        _fullscreenSlot = slot;
+        _selectedWnd = slot;
+      }
+    });
   }
 
   void _startBandwidthMonitor() {
@@ -358,11 +381,54 @@ class _LivePageState extends State<LivePage> {
         final pageStart = _currentPage * _channelLayout + 1;
         final pageEnd = math.min((_currentPage + 1) * _channelLayout, _pagedCameras.length);
 
+        final isFs = _fullscreenSlot != null;
+
         return Column(
           children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              child: Wrap(
+            if (isFs)
+              Container(
+                color: const Color(0xFF121620),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                child: Row(
+                  children: [
+                    const Icon(Icons.fullscreen, size: 18, color: Color(0xFFE53935)),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _slotLabels[_fullscreenSlot] ?? 'Window #${_fullscreenSlot! + 1}',
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    if (HpNetSdkService.isSupported)
+                      ValueListenableBuilder<double>(
+                        valueListenable: _kbpsNotifier,
+                        builder: (_, kbps, _) => Padding(
+                          padding: const EdgeInsets.only(right: 10),
+                          child: Text(
+                            _formatBandwidth(kbps),
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Colors.lightGreenAccent,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ),
+                      ),
+                    FilledButton.tonalIcon(
+                      icon: const Icon(Icons.fullscreen_exit, size: 16),
+                      label: const Text('Exit Fullscreen'),
+                      onPressed: () => setState(() => _fullscreenSlot = null),
+                    ),
+                  ],
+                ),
+              )
+            else
+              Container(
+                color: const Color(0xFF121620),
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                child: Wrap(
                 spacing: 8,
                 runSpacing: 6,
                 crossAxisAlignment: WrapCrossAlignment.center,
@@ -679,7 +745,9 @@ class _LivePageState extends State<LivePage> {
                               slotCameras: _slotCameras,
                               playingSlots: _playingSlots,
                               thumbnailProvider: state.thumbnailFor,
+                              fullscreenSlot: _fullscreenSlot,
                               onSlotSelected: (w) => setState(() => _selectedWnd = w),
+                              onSlotDoubleTap: _toggleFullscreen,
                               onPlaySlot: (w, cam) {
                                 setState(() => _selectedWnd = w);
                                 _playCamera(cam);
@@ -703,6 +771,9 @@ class _LivePageState extends State<LivePage> {
                     ),
                   );
 
+                  if (isFs) {
+                    return gridWidget;
+                  }
                   if (isMobile) {
                     return Column(
                       children: [
@@ -714,7 +785,11 @@ class _LivePageState extends State<LivePage> {
                   }
                   return Row(
                     children: [
-                      SizedBox(width: 280, child: treeWidget),
+                      Container(
+                        width: 280,
+                        color: const Color(0xFF0F131B),
+                        child: treeWidget,
+                      ),
                       const VerticalDivider(width: 1),
                       Expanded(child: gridWidget),
                     ],

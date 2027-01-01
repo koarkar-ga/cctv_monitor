@@ -37,6 +37,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
   bool _audioOn = false;
   bool _isPlaying = false;
   bool _paused = false;
+  bool _isFullscreen = false;
   int _speed = 1; // -2 (0.5x), 1, 2, 4, 8
   double _zoom = 1.0; // 1.0, 2.0, 4.0
   String _status = 'Select camera and time range to search or play';
@@ -51,8 +52,15 @@ class _PlaybackPageState extends State<PlaybackPage> {
     super.initState();
     widget.state.playbackRequest.addListener(_onRequest);
     _hpEventSub = widget.state.hpNetSdk.events.listen((ev) {
-      if (!mounted || ev['mode'] != 'playback') return;
-      if (ev['type'] == 'error') {
+      if (!mounted) return;
+      final type = ev['type'];
+      final slotId = (ev['slotId'] as num?)?.toInt();
+      if (type == 'slotDoubleClick' && slotId == _pbSlotId) {
+        setState(() => _isFullscreen = !_isFullscreen);
+        return;
+      }
+      if (ev['mode'] != 'playback') return;
+      if (type == 'error') {
         setState(() {
           _status = 'HPNetSDK playback error [${ev['code']}]: ${ev['message']}';
           _isError = true;
@@ -365,9 +373,35 @@ class _PlaybackPageState extends State<PlaybackPage> {
 
         return Column(
           children: [
-            Padding(
-              padding: const EdgeInsets.all(8),
-              child: Wrap(
+            if (_isFullscreen)
+              Container(
+                color: const Color(0xFF121620),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                child: Row(
+                  children: [
+                    const Icon(Icons.history, size: 18, color: Color(0xFFE53935)),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        '${_camera?.name ?? 'Playback'} · ${_fmtSec(sliderVal)}',
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    FilledButton.tonalIcon(
+                      icon: const Icon(Icons.fullscreen_exit, size: 16),
+                      label: const Text('Exit Fullscreen'),
+                      onPressed: () => setState(() => _isFullscreen = false),
+                    ),
+                  ],
+                ),
+              )
+            else
+              Container(
+                color: const Color(0xFF121620),
+                width: double.infinity,
+                padding: const EdgeInsets.all(8),
+                child: Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 crossAxisAlignment: WrapCrossAlignment.center,
@@ -600,7 +634,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
             Expanded(
               child: Row(
                 children: [
-                  if (_segments.isNotEmpty) ...[
+                  if (!_isFullscreen && _segments.isNotEmpty) ...[
                     SizedBox(
                       width: 220,
                       child: ListView.separated(
@@ -637,6 +671,9 @@ class _PlaybackPageState extends State<PlaybackPage> {
                               if (_isPlaying) _pbSlotId,
                             },
                             thumbnailProvider: widget.state.thumbnailFor,
+                            fullscreenSlot: _isFullscreen ? 0 : null,
+                            onSlotDoubleTap: (_) =>
+                                setState(() => _isFullscreen = !_isFullscreen),
                             onPlaySlot: (_, _) {
                               if (_camera != null) {
                                 _playByTime(_fromSec(sliderVal), _at(_to));
@@ -668,9 +705,10 @@ class _PlaybackPageState extends State<PlaybackPage> {
               ),
             ),
             // Time Seeker Bar
-            Container(
-              color: const Color(0xFF141820),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            if (!_isFullscreen)
+              Container(
+                color: const Color(0xFF141820),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
               child: Row(
                 children: [
                   Text(

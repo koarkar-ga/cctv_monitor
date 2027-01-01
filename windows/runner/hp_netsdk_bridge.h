@@ -23,9 +23,14 @@ class HpNetSdkBridge {
       std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
 
   HWND EnsureSlotWindow(int slot_id);
+  void ApplySlotWindow(int slot_id, bool is_playing);
+  void EmitSlotEvent(const std::string& type, int slot_id);
   void StopLiveSlot(int slot_id);
   void StopPlaybackSlot(int slot_id);
   void StopAllSlots();
+
+  static LRESULT CALLBACK SlotWndProc(HWND hwnd, UINT msg, WPARAM wparam,
+                                      LPARAM lparam);
 
   HWND parent_hwnd_ = nullptr;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_;
@@ -43,7 +48,8 @@ class HpNetSdkBridge {
 
   std::mutex mutex_;
   std::map<int, HWND> slot_hwnds_;
-  std::map<int, SlotRect> slot_rects_;
+  std::map<int, SlotRect> slot_bounds_;
+  std::map<int, SlotRect> slot_applied_;
   std::map<int, int> live_handles_;
   std::map<int, int> playback_handles_;
 

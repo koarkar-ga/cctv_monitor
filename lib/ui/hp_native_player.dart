@@ -20,6 +20,8 @@ class HpNativeVideoGrid extends StatefulWidget {
     this.playingSlots = const {},
     this.thumbnailProvider,
     this.onPlaySlot,
+    this.fullscreenSlot,
+    this.onSlotDoubleTap,
     this.slotOffset = 0,
     this.onSlotSelected,
   });
@@ -32,6 +34,8 @@ class HpNativeVideoGrid extends StatefulWidget {
   final Set<int> playingSlots; // global slotIds actively streaming
   final String? Function(Camera cam)? thumbnailProvider;
   final void Function(int relativeSlot, Camera cam)? onPlaySlot;
+  final int? fullscreenSlot; // relative slot index when expanded to fullscreen
+  final ValueChanged<int>? onSlotDoubleTap;
   final int slotOffset;
   final ValueChanged<int>? onSlotSelected;
 
@@ -41,15 +45,18 @@ class HpNativeVideoGrid extends StatefulWidget {
 
 class _HpNativeVideoGridState extends State<HpNativeVideoGrid> {
   final Map<int, GlobalKey> _cellKeys = {};
-  final Map<int, (int, int, int, int, bool)> _lastSentRects = {};
+  final Map<int, (int, int, int, int, bool, bool)> _lastSentRects = {};
 
   GlobalKey _keyFor(int slotId) => _cellKeys.putIfAbsent(slotId, GlobalKey.new);
 
-  (int cols, int rows) get _gridDims => switch (widget.channelLayout) {
-        1 => (1, 1),
-        4 => (2, 2),
-        _ => (3, 3),
-      };
+  (int cols, int rows) get _gridDims {
+    if (widget.fullscreenSlot != null) return (1, 1);
+    return switch (widget.channelLayout) {
+      1 => (1, 1),
+      4 => (2, 2),
+      _ => (3, 3),
+    };
+  }
 
   @override
   void dispose() {
@@ -65,10 +72,13 @@ class _HpNativeVideoGridState extends State<HpNativeVideoGrid> {
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final count = widget.channelLayout.clamp(1, 9);
     final maxSlots = widget.slotOffset == 0 ? 9 : 1;
+    final fs = widget.fullscreenSlot;
     for (var i = 0; i < maxSlots; i++) {
       final slotId = widget.slotOffset + i;
-      if (i >= count) {
-        const hidden = (0, 0, 0, 0, false);
+      final isPlaying = widget.playingSlots.contains(slotId);
+      final isVisibleInLayout = fs != null ? (i == fs) : (i < count);
+      if (!isVisibleInLayout) {
+        final hidden = (0, 0, 0, 0, false, isPlaying);
         if (_lastSentRects[slotId] == hidden) continue;
         _lastSentRects[slotId] = hidden;
         widget.sdk.updateSlotRect(
@@ -85,12 +95,12 @@ class _HpNativeVideoGridState extends State<HpNativeVideoGrid> {
       final box = ctx?.findRenderObject() as RenderBox?;
       if (box == null || !box.hasSize) continue;
       final topLeft = box.localToGlobal(Offset.zero);
-      final headerHeight = count >= 16 ? 18.0 : 24.0;
+      const headerHeight = 28.0;
       final rx = (topLeft.dx * dpr).round();
       final ry = ((topLeft.dy + headerHeight) * dpr).round();
       final rw = (box.size.width * dpr).round();
       final rh = ((box.size.height - headerHeight).clamp(1.0, double.infinity) * dpr).round();
-      final next = (rx, ry, rw, rh, true);
+      final next = (rx, ry, rw, rh, true, isPlaying);
       if (_lastSentRects[slotId] == next) continue;
       _lastSentRects[slotId] = next;
       widget.sdk.updateSlotRect(
@@ -106,64 +116,111 @@ class _HpNativeVideoGridState extends State<HpNativeVideoGrid> {
 
   @override
   Widget build(BuildContext context) {
+    final fs = widget.fullscreenSlot;
     final count = widget.channelLayout.clamp(1, 9);
+    final visibleIndices = fs != null ? [fs] : List<int>.generate(count, (i) => i);
     final (cols, rows) = _gridDims;
-    const headerHeight = 24.0;
+    const headerHeight = 28.0;
 
     if (!kIsWeb && Platform.isWindows) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _syncWindowsRects());
     }
     return Container(
-      color: Colors.black,
-      padding: const EdgeInsets.all(3),
+      color: const Color(0xFF080A0F),
+      padding: const EdgeInsets.all(4),
       child: LayoutBuilder(
         builder: (_, constraints) {
           if (!kIsWeb && Platform.isWindows) {
             WidgetsBinding.instance.addPostFrameCallback((_) => _syncWindowsRects());
           }
-          final cellW = (constraints.maxWidth - (cols - 1) * 3) / cols;
-          final cellH = (constraints.maxHeight - (rows - 1) * 3) / rows;
+          final cellW = (constraints.maxWidth - (cols - 1) * 4) / cols;
+          final cellH = (constraints.maxHeight - (rows - 1) * 4) / rows;
           final ratio = cellH > 0 ? (cellW / cellH).clamp(0.4, 4.0) : 16 / 9;
 
           return GridView.builder(
             physics: const NeverScrollableScrollPhysics(),
             gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: cols,
-              crossAxisSpacing: 3,
-              mainAxisSpacing: 3,
+              crossAxisSpacing: 4,
+              mainAxisSpacing: 4,
               childAspectRatio: ratio,
             ),
-            itemCount: count,
-            itemBuilder: (_, i) {
+            itemCount: visibleIndices.length,
+            itemBuilder: (_, idx) {
+              final i = visibleIndices[idx];
               final slotId = widget.slotOffset + i;
               final selected = widget.selectedSlot == i;
-              final label = widget.slotLabels[slotId] ?? 'Win #${i + 1}';
+              final isPlaying = widget.playingSlots.contains(slotId);
+              final label = widget.slotLabels[slotId] ?? 'Window #${i + 1}';
+              final isFs = fs == i;
               return GestureDetector(
                 onTap: () => widget.onSlotSelected?.call(i),
+                onDoubleTap: () => widget.onSlotDoubleTap?.call(i),
                 child: Container(
                   key: _keyFor(slotId),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF101318),
+                    color: const Color(0xFF0E121A),
+                    borderRadius: BorderRadius.circular(6),
                     border: Border.all(
-                      color: selected ? const Color(0xFFD32F2F) : Colors.white24,
-                      width: selected ? 2 : 1,
+                      color: selected
+                          ? const Color(0xFFE53935)
+                          : Colors.white.withValues(alpha: 0.10),
+                      width: selected ? 1.8 : 1,
                     ),
                   ),
+                  clipBehavior: Clip.antiAlias,
                   child: Column(
                     children: [
                       Container(
                         height: headerHeight,
                         width: double.infinity,
-                        padding: const EdgeInsets.symmetric(horizontal: 6),
-                        color: selected ? const Color(0xFFD32F2F) : Colors.black87,
-                        alignment: Alignment.centerLeft,
-                        child: Text(
-                          label,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: count >= 16 ? 10 : 11,
-                            color: Colors.white,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        decoration: BoxDecoration(
+                          color: selected
+                              ? const Color(0xFFB71C1C).withValues(alpha: 0.92)
+                              : const Color(0xFF141923),
+                          border: Border(
+                            bottom: BorderSide(
+                              color: Colors.white.withValues(alpha: 0.06),
+                            ),
                           ),
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 7,
+                              height: 7,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: isPlaying ? Colors.lightGreenAccent : Colors.white24,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                label,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w500,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                            if (widget.onSlotDoubleTap != null)
+                              InkWell(
+                                borderRadius: BorderRadius.circular(4),
+                                onTap: () => widget.onSlotDoubleTap?.call(i),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(2),
+                                  child: Icon(
+                                    isFs ? Icons.fullscreen_exit : Icons.fullscreen,
+                                    size: 16,
+                                    color: Colors.white70,
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
                       ),
                       Expanded(
@@ -177,20 +234,20 @@ class _HpNativeVideoGridState extends State<HpNativeVideoGrid> {
                                     creationParams: {'slotId': slotId},
                                     creationParamsCodec: const StandardMessageCodec(),
                                   ),
-                                  if (!widget.playingSlots.contains(slotId))
+                                  if (!isPlaying)
                                     _buildSlotPlaceholder(
                                       relativeSlot: i,
                                       camera: widget.slotCameras[slotId],
                                       isPlaying: false,
-                                      compact: count >= 9,
+                                      compact: count >= 9 && !isFs,
                                     ),
                                 ],
                               )
                             : _buildSlotPlaceholder(
                                 relativeSlot: i,
                                 camera: widget.slotCameras[slotId],
-                                isPlaying: widget.playingSlots.contains(slotId),
-                                compact: count >= 9,
+                                isPlaying: isPlaying,
+                                compact: count >= 9 && !isFs,
                               ),
                       ),
                     ],

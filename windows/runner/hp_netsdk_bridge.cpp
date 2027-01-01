@@ -22,12 +22,14 @@
 namespace {
 
 const wchar_t* kSlotWindowClass = L"HIK_TPP_HPNET_SLOT";
+const wchar_t* kPropSlotId = L"HIK_TPP_SLOT_ID";
 bool g_slot_class_registered = false;
 
-void RegisterSlotWindowClass() {
+void RegisterSlotWindowClass(WNDPROC wnd_proc) {
   if (g_slot_class_registered) return;
   WNDCLASSW wc{};
-  wc.lpfnWndProc = DefWindowProcW;
+  wc.style = CS_DBLCLKS;
+  wc.lpfnWndProc = wnd_proc;
   wc.hInstance = GetModuleHandleW(nullptr);
   wc.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
   wc.lpszClassName = kSlotWindowClass;
@@ -141,7 +143,7 @@ void CopySafeString(char* dst, size_t dst_size, const std::string& src) {
 HpNetSdkBridge::HpNetSdkBridge(flutter::BinaryMessenger* messenger,
                                HWND parent_hwnd)
     : parent_hwnd_(parent_hwnd) {
-  RegisterSlotWindowClass();
+  RegisterSlotWindowClass(&HpNetSdkBridge::SlotWndProc);
   channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
       messenger, "hik_tpp/hp_netsdk",
       &flutter::StandardMethodCodec::GetInstance());
@@ -149,6 +151,75 @@ HpNetSdkBridge::HpNetSdkBridge(flutter::BinaryMessenger* messenger,
       [this](const flutter::MethodCall<flutter::EncodableValue>& call,
              std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
                  result) { HandleMethodCall(call, std::move(result)); });
+}
+
+LRESULT CALLBACK HpNetSdkBridge::SlotWndProc(HWND hwnd, UINT msg,
+                                             WPARAM wparam, LPARAM lparam) {
+  if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK) {
+    auto* self = reinterpret_cast<HpNetSdkBridge*>(
+        GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    int slot_id = static_cast<int>(
+        reinterpret_cast<intptr_t>(GetPropW(hwnd, kPropSlotId)));
+    if (self) {
+      self->EmitSlotEvent(
+          msg == WM_LBUTTONDBLCLK ? "slotDoubleClick" : "slotClick", slot_id);
+    }
+    return 0;
+  }
+  return DefWindowProcW(hwnd, msg, wparam, lparam);
+}
+
+void HpNetSdkBridge::EmitSlotEvent(const std::string& type, int slot_id) {
+  if (!channel_) return;
+  flutter::EncodableMap ev;
+  ev[flutter::EncodableValue("type")] = flutter::EncodableValue(type);
+  ev[flutter::EncodableValue("slotId")] = flutter::EncodableValue(slot_id);
+  channel_->InvokeMethod("onNativeEvent",
+                         std::make_unique<flutter::EncodableValue>(ev));
+}
+
+void HpNetSdkBridge::ApplySlotWindow(int slot_id, bool is_playing) {
+  HWND child = nullptr;
+  SlotRect target{};
+  bool has_bounds = false;
+  bool unchanged = false;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto hit = slot_hwnds_.find(slot_id);
+    if (hit == slot_hwnds_.end() || !IsWindow(hit->second)) return;
+    child = hit->second;
+    auto bit = slot_bounds_.find(slot_id);
+    if (bit != slot_bounds_.end()) {
+      target = bit->second;
+      has_bounds = true;
+    }
+    const bool should_show =
+        has_bounds && target.visible && is_playing && target.w > 0 && target.h > 0;
+    const int rw = should_show ? target.w : (target.w > 0 ? target.w : 1);
+    const int rh = should_show ? target.h : (target.h > 0 ? target.h : 1);
+    const bool was_visible = IsWindowVisible(child) != FALSE;
+    auto ait = slot_applied_.find(slot_id);
+    if (ait != slot_applied_.end() &&
+        ait->second.x == target.x &&
+        ait->second.y == target.y &&
+        ait->second.w == rw &&
+        ait->second.h == rh &&
+        ait->second.visible == should_show &&
+        was_visible == should_show) {
+      unchanged = true;
+    } else {
+      slot_applied_[slot_id] = SlotRect{target.x, target.y, rw, rh, should_show};
+    }
+    if (!unchanged) {
+      if (should_show) {
+        UINT flags = SWP_NOACTIVATE | (was_visible ? SWP_NOZORDER : SWP_SHOWWINDOW);
+        SetWindowPos(child, HWND_TOP, target.x, target.y, rw, rh, flags);
+      } else if (was_visible) {
+        SetWindowPos(child, HWND_TOP, target.x, target.y, rw, rh,
+                     SWP_NOACTIVATE | SWP_NOZORDER | SWP_HIDEWINDOW);
+      }
+    }
+  }
 }
 
 HpNetSdkBridge::~HpNetSdkBridge() {
@@ -177,6 +248,11 @@ HWND HpNetSdkBridge::EnsureSlotWindow(int slot_id) {
   HWND child = CreateWindowExW(
       0, kSlotWindowClass, L"", WS_CHILD | WS_CLIPSIBLINGS, 0, 0, 1, 1,
       parent_hwnd_, nullptr, GetModuleHandleW(nullptr), nullptr);
+  if (child) {
+    SetWindowLongPtrW(child, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+    SetPropW(child, kPropSlotId,
+             reinterpret_cast<HANDLE>(static_cast<intptr_t>(slot_id)));
+  }
   slot_hwnds_[slot_id] = child;
   return child;
 }
@@ -200,6 +276,10 @@ void HpNetSdkBridge::StopLiveSlot(int slot_id) {
   if (hwnd && IsWindow(hwnd)) {
     ShowWindow(hwnd, SW_HIDE);
   }
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    slot_applied_.erase(slot_id);
+  }
 }
 
 void HpNetSdkBridge::StopPlaybackSlot(int slot_id) {
@@ -220,6 +300,10 @@ void HpNetSdkBridge::StopPlaybackSlot(int slot_id) {
   }
   if (hwnd && IsWindow(hwnd)) {
     ShowWindow(hwnd, SW_HIDE);
+  }
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    slot_applied_.erase(slot_id);
   }
 }
 
@@ -309,51 +393,22 @@ void HpNetSdkBridge::HandleMethodCall(
     const int w = static_cast<int>(GetDoubleArg(args, "width", 0));
     const int h = static_cast<int>(GetDoubleArg(args, "height", 0));
     const bool visible = GetBoolArg(args, "visible", true);
-    HWND child = EnsureSlotWindow(slot_id);
+    EnsureSlotWindow(slot_id);
     bool is_playing = false;
     {
       std::lock_guard<std::mutex> lock(mutex_);
+      slot_bounds_[slot_id] = SlotRect{x, y, w, h, visible};
       is_playing = live_handles_.count(slot_id) > 0 ||
                    playback_handles_.count(slot_id) > 0;
     }
-    if (child) {
-      const bool should_show = visible && is_playing && w > 0 && h > 0;
-      const int rw = should_show ? w : (w > 0 ? w : 1);
-      const int rh = should_show ? h : (h > 0 ? h : 1);
-      bool unchanged = false;
-      bool was_visible = IsWindowVisible(child) != FALSE;
-      {
-        std::lock_guard<std::mutex> lock(mutex_);
-        auto rit = slot_rects_.find(slot_id);
-        if (rit != slot_rects_.end() &&
-            rit->second.x == x &&
-            rit->second.y == y &&
-            rit->second.w == rw &&
-            rit->second.h == rh &&
-            rit->second.visible == should_show &&
-            was_visible == should_show) {
-          unchanged = true;
-        } else {
-          slot_rects_[slot_id] = SlotRect{x, y, rw, rh, should_show};
-        }
-      }
-      if (!unchanged) {
-        if (should_show) {
-          UINT flags = SWP_NOACTIVATE | (was_visible ? SWP_NOZORDER : SWP_SHOWWINDOW);
-          SetWindowPos(child, HWND_TOP, x, y, rw, rh, flags);
-        } else if (was_visible) {
-          SetWindowPos(child, HWND_TOP, x, y, rw, rh,
-                       SWP_NOACTIVATE | SWP_NOZORDER | SWP_HIDEWINDOW);
-        }
-      }
-    }
+    ApplySlotWindow(slot_id, is_playing);
     result->Success(flutter::EncodableValue(true));
     return;
   }
 
   if (method == "hideAllSlots") {
     std::lock_guard<std::mutex> lock(mutex_);
-    slot_rects_.clear();
+    slot_applied_.clear();
     for (auto& kv : slot_hwnds_) {
       if (kv.second && IsWindow(kv.second)) {
         ShowWindow(kv.second, SW_HIDE);
@@ -394,8 +449,9 @@ void HpNetSdkBridge::HandleMethodCall(
     {
       std::lock_guard<std::mutex> lock(mutex_);
       live_handles_[slot_id] = handle;
+      slot_applied_.erase(slot_id);
     }
-    ShowWindow(child, SW_SHOWNA);
+    ApplySlotWindow(slot_id, true);
     result->Success(flutter::EncodableValue(true));
     return;
   }
@@ -479,8 +535,9 @@ void HpNetSdkBridge::HandleMethodCall(
     {
       std::lock_guard<std::mutex> lock(mutex_);
       playback_handles_[slot_id] = handle;
+      slot_applied_.erase(slot_id);
     }
-    ShowWindow(child, SW_SHOWNA);
+    ApplySlotWindow(slot_id, true);
     result->Success(flutter::EncodableValue(true));
     return;
   }

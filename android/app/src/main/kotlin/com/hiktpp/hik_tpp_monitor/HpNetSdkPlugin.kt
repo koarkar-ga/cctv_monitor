@@ -8,6 +8,8 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import android.view.GestureDetector
+import android.view.MotionEvent
 import android.view.SurfaceView
 import android.view.View
 import hik.common.os.hpnetsdk.HPNetSDK
@@ -39,11 +41,27 @@ class HpNetSurfaceView(
     private val viewId: Int,
     private val registry: ConcurrentHashMap<Int, SurfaceView>,
     private val onDispose: (Int) -> Unit,
+    private val onSlotEvent: (String, Int) -> Unit,
 ) : PlatformView {
     private val surfaceView: SurfaceView = SurfaceView(context)
 
     init {
         registry[viewId] = surfaceView
+        val detector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent): Boolean = true
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                onSlotEvent("slotClick", viewId)
+                return true
+            }
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                onSlotEvent("slotDoubleClick", viewId)
+                return true
+            }
+        })
+        surfaceView.setOnTouchListener { _, event ->
+            detector.onTouchEvent(event)
+            true
+        }
     }
 
     override fun getView(): View = surfaceView
@@ -57,11 +75,12 @@ class HpNetSurfaceView(
 class HpNetSurfaceViewFactory(
     private val registry: ConcurrentHashMap<Int, SurfaceView>,
     private val onDispose: (Int) -> Unit,
+    private val onSlotEvent: (String, Int) -> Unit,
 ) : PlatformViewFactory(StandardMessageCodec.INSTANCE) {
     override fun create(context: Context, viewId: Int, args: Any?): PlatformView {
         val params = args as? Map<*, *>
         val slotId = (params?.get("slotId") as? Number)?.toInt() ?: viewId
-        return HpNetSurfaceView(context, slotId, registry, onDispose)
+        return HpNetSurfaceView(context, slotId, registry, onDispose, onSlotEvent)
     }
 }
 
@@ -108,6 +127,10 @@ class HpNetSdkBridge(
 
     override fun onCancel(arguments: Any?) {
         eventSink = null
+    }
+
+    fun emitSlotEvent(type: String, slotId: Int) {
+        emitEvent(mapOf("type" to type, "slotId" to slotId))
     }
 
     private fun emitEvent(map: Map<String, Any?>) {
