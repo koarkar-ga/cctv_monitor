@@ -71,10 +71,24 @@ class _SplashPageState extends State<SplashPage> {
       _setStep(1, 'warn', '$e');
     }
 
-    // Step 2: Hik-Partner Pro / Backend API check
+    // Step 2: Hik-Partner Pro / Backend API check (auto-sync from M2S Dashboard if empty)
     _setStep(2, 'running', 'Verifying API credentials…');
     try {
       if (s.settings.mode == ConnectionMode.hikPartnerPro) {
+        if (s.settings.hppAppKey.isEmpty || s.settings.hppSecretKey.isEmpty) {
+          final cfg = await s.auth.fetchCloudConfig().timeout(const Duration(seconds: 6));
+          if (cfg != null) {
+            final ak = '${cfg['hpp_app_key'] ?? ''}'.trim();
+            final sk = '${cfg['hpp_secret_key'] ?? ''}'.trim();
+            final safe = '${cfg['hpp_safe_key'] ?? ''}'.trim();
+            if (ak.isNotEmpty && sk.isNotEmpty) {
+              s.settings.hppAppKey = ak;
+              s.settings.hppSecretKey = sk;
+              if (safe.isNotEmpty) s.settings.hppSafeKey = safe;
+              await s.settings.save();
+            }
+          }
+        }
         if (s.settings.hppAppKey.isEmpty || s.settings.hppSecretKey.isEmpty) {
           _setStep(2, 'warn', 'Hik-Partner Pro API Key not configured yet');
         } else {
@@ -162,22 +176,34 @@ class _SplashPageState extends State<SplashPage> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Row(
+                      Row(
                         children: [
-                          Icon(Icons.videocam_rounded, color: Color(0xFFD32F2F), size: 38),
-                          SizedBox(width: 12),
-                          Expanded(
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(10),
+                            child: Image.asset(
+                              'assets/ccms_icon.png',
+                              width: 46,
+                              height: 46,
+                              errorBuilder: (_, _, _) => const Icon(
+                                Icons.videocam_rounded,
+                                color: Color(0xFFD32F2F),
+                                size: 38,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          const Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  'Hik TPP Monitor',
-                                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+                                  'CCMS',
+                                  style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
                                 ),
                                 Text(
-                                  'MOONSUN IT Team',
+                                  'Cloud CCTV Monitoring System · MOONSUN IT Team',
                                   style: TextStyle(
-                                    fontSize: 13,
+                                    fontSize: 12,
                                     fontWeight: FontWeight.w600,
                                     color: Color(0xFFFF8A80),
                                   ),

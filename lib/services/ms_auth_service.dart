@@ -14,6 +14,10 @@ class CctvUser {
     required this.canPlayback,
     required this.isActive,
     this.isHoAdmin = false,
+    this.subscriptionPlan = 'pro',
+    this.subscriptionStatus = 'active',
+    this.subscriptionExpiresAt,
+    this.maxChannels = 32,
   });
 
   final int id;
@@ -24,8 +28,21 @@ class CctvUser {
   final bool canPlayback;
   final bool isActive;
   final bool isHoAdmin;
+  final String subscriptionPlan; // trial | basic | pro | enterprise
+  final String subscriptionStatus; // active | expired | suspended
+  final DateTime? subscriptionExpiresAt;
+  final int maxChannels;
 
   bool get isAdmin => role == 'admin' || isHoAdmin;
+
+  bool get isSubscriptionValid {
+    if (isHoAdmin) return true;
+    if (subscriptionStatus.toLowerCase() != 'active') return false;
+    if (subscriptionExpiresAt != null && DateTime.now().isAfter(subscriptionExpiresAt!)) {
+      return false;
+    }
+    return true;
+  }
 
   bool canAccessDevice(String serialNo) {
     if (isAdmin || allowedDevices.isEmpty) return true;
@@ -41,6 +58,10 @@ class CctvUser {
         'can_playback': canPlayback,
         'is_active': isActive,
         'is_ho_admin': isHoAdmin,
+        'subscription_plan': subscriptionPlan,
+        'subscription_status': subscriptionStatus,
+        'subscription_expires_at': subscriptionExpiresAt?.toIso8601String(),
+        'max_channels': maxChannels,
       };
 
   factory CctvUser.fromJson(Map<String, dynamic> j) => CctvUser(
@@ -55,6 +76,12 @@ class CctvUser {
         canPlayback: j['can_playback'] != false,
         isActive: j['is_active'] != false,
         isHoAdmin: j['is_ho_admin'] == true,
+        subscriptionPlan: '${j['subscription_plan'] ?? 'pro'}',
+        subscriptionStatus: '${j['subscription_status'] ?? 'active'}',
+        subscriptionExpiresAt: j['subscription_expires_at'] != null
+            ? DateTime.tryParse('${j['subscription_expires_at']}')
+            : null,
+        maxChannels: int.tryParse('${j['max_channels'] ?? 32}') ?? 32,
       );
 }
 
@@ -127,12 +154,20 @@ class MsAuthService extends ChangeNotifier {
         if (rows.isNotEmpty) {
           final row = rows.first as Map<String, dynamic>;
           if (row['is_active'] == false) {
-            return (ok: false, message: 'This CCTV account is disabled');
+            return (ok: false, message: 'This CCMS account is disabled');
           }
           if ('${row['password'] ?? ''}' != pw) {
             return (ok: false, message: 'Incorrect password');
           }
-          await _saveSession(CctvUser.fromJson(row));
+          final user = CctvUser.fromJson(row);
+          if (!user.isSubscriptionValid) {
+            return (
+              ok: false,
+              message:
+                  'Subscription ${user.subscriptionStatus} (${user.subscriptionPlan.toUpperCase()}). Please renew via M2S Admin Dashboard.',
+            );
+          }
+          await _saveSession(user);
           return (ok: true, message: 'Logged in as $u');
         }
       }
@@ -168,6 +203,19 @@ class MsAuthService extends ChangeNotifier {
     } catch (e) {
       return (ok: false, message: 'Login error: $e');
     }
+  }
+
+  /// Fetches Hik-Partner Pro API credentials & download links managed in M2S Admin Dashboard (`cctv_config`).
+  Future<Map<String, dynamic>?> fetchCloudConfig() async {
+    try {
+      final uri = Uri.parse('$supabaseUrl/rest/v1/cctv_config?id=eq.1&limit=1');
+      final res = await http.get(uri, headers: _headers).timeout(const Duration(seconds: 10));
+      if (res.statusCode == 200) {
+        final rows = jsonDecode(utf8.decode(res.bodyBytes)) as List;
+        if (rows.isNotEmpty) return rows.first as Map<String, dynamic>;
+      }
+    } catch (_) {}
+    return null;
   }
 
   Future<List<CctvUser>> listUsers() async {

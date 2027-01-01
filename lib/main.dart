@@ -10,7 +10,7 @@ import 'ui/splash_page.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (!kIsWeb && (Platform.isMacOS || Platform.isWindows || Platform.isLinux)) {
-    await localNotifier.setup(appName: 'Hik TPP Monitor');
+    await localNotifier.setup(appName: 'CCMS');
   }
   final state = AppState();
   runApp(MyApp(state: state));
@@ -22,7 +22,7 @@ class MyApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-        title: 'Hik TPP Monitor',
+        title: 'CCMS',
         debugShowCheckedModeBanner: false,
         theme: ThemeData(
             colorSchemeSeed: const Color(0xFFD32F2F),

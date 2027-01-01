@@ -9,6 +9,7 @@ import '../services/hp_netsdk_service.dart';
 import 'camera_thumbnail.dart';
 import 'hp_native_player.dart';
 import 'js_decoder_player.dart';
+import 'playback_timeline.dart';
 
 class PlaybackPage extends StatefulWidget {
   const PlaybackPage({super.key, required this.state});
@@ -34,6 +35,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
   int _downloadPercent = 0;
   int _downloadBytes = 0;
   Timer? _dlTimer;
+  Timer? _playClockTimer;
   bool _audioOn = false;
   bool _isPlaying = false;
   bool _paused = false;
@@ -67,10 +69,19 @@ class _PlaybackPageState extends State<PlaybackPage> {
         });
       }
     });
+    _playClockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted || !_isPlaying || _paused) return;
+      final step = _speed < 0 ? (1.0 / _speed.abs()) : _speed.toDouble();
+      final maxSec = (_to.hour * 3600 + _to.minute * 60 + 59).toDouble().clamp(60.0, 86399.0);
+      setState(() {
+        _seekSeconds = (_seekSeconds + step).clamp(0.0, maxSec);
+      });
+    });
   }
 
   @override
   void dispose() {
+    _playClockTimer?.cancel();
     _dlTimer?.cancel();
     _hpEventSub?.cancel();
     widget.state.playbackRequest.removeListener(_onRequest);
@@ -704,49 +715,30 @@ class _PlaybackPageState extends State<PlaybackPage> {
                 ],
               ),
             ),
-            // Time Seeker Bar
+            // Horizontal Scrollable Time Ruler (Hik-Connect style) with Live Current Play Time
             if (!_isFullscreen)
-              Container(
-                color: const Color(0xFF141820),
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-              child: Row(
-                children: [
-                  Text(
-                    _fmtSec(minSec),
-                    style: const TextStyle(fontSize: 11, color: Colors.white60),
-                  ),
-                  Expanded(
-                    child: Slider(
-                      value: sliderVal,
-                      min: minSec,
-                      max: maxSec,
-                      label: _fmtSec(sliderVal),
-                      onChanged: (v) => setState(() => _seekSeconds = v),
-                      onChangeEnd: (v) {
-                        if (_camera != null) {
-                          _playByTime(_fromSec(v), _at(_to));
-                        }
-                      },
-                    ),
-                  ),
-                  Chip(
-                    visualDensity: VisualDensity.compact,
-                    label: Text(
-                      _fmtSec(sliderVal),
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        fontFeatures: [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    _fmtSec(maxSec),
-                    style: const TextStyle(fontSize: 11, color: Colors.white60),
-                  ),
-                ],
+              PlaybackTimelineRuler(
+                day: _day,
+                currentSeconds: sliderVal,
+                minSeconds: minSec,
+                maxSeconds: maxSec,
+                segments: _segments,
+                isPlaying: _isPlaying,
+                isPaused: _paused,
+                onChanged: (v) => setState(() => _seekSeconds = v),
+                onSeekEnd: (v) {
+                  if (_camera != null) {
+                    _playByTime(_fromSec(v), _at(_to));
+                  }
+                },
+                onSkipSeconds: (delta) {
+                  final next = (_seekSeconds + delta).clamp(minSec, maxSec);
+                  setState(() => _seekSeconds = next);
+                  if (_camera != null) {
+                    _playByTime(_fromSec(next), _at(_to));
+                  }
+                },
               ),
-            ),
             if (_downloading)
               Container(
                 color: const Color(0xFF1A202C),

@@ -327,6 +327,91 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ],
         ),
+        const SizedBox(height: 18),
+        const Divider(),
+        const SizedBox(height: 10),
+        Card(
+          color: const Color(0xFF141822),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: Image.asset(
+                        'assets/ccms_icon.png',
+                        width: 48,
+                        height: 48,
+                        errorBuilder: (_, _, _) => const Icon(
+                          Icons.videocam,
+                          color: Color(0xFFD32F2F),
+                          size: 40,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'About CCMS',
+                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                          ),
+                          Text(
+                            'Cloud CCTV Monitoring System · MOONSUN IT Team',
+                            style: TextStyle(fontSize: 12, color: Colors.white60),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                const Divider(height: 1),
+                const SizedBox(height: 10),
+                const Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text('Application Version', style: TextStyle(color: Colors.white70)),
+                    Text(
+                      'v${UpdateService.currentVersion} (Build ${UpdateService.currentBuildNumber})',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                const Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text('Developed By', style: TextStyle(color: Colors.white70)),
+                    Text('Arkar Phyo', style: TextStyle(fontWeight: FontWeight.w600)),
+                  ],
+                ),
+                if (user != null) ...[
+                  const SizedBox(height: 6),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text('Subscription Plan', style: TextStyle(color: Colors.white70)),
+                      Chip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text(
+                          '${user.subscriptionPlan.toUpperCase()} · ${user.subscriptionStatus.toUpperCase()}'
+                          '${user.subscriptionExpiresAt != null ? ' (Exp: ${user.subscriptionExpiresAt!.toLocal().toString().split(' ').first})' : ' (Unlimited)'}',
+                          style: const TextStyle(fontSize: 11.5),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
       ],
     );
   }

@@ -32,6 +32,19 @@ class _LoginPageState extends State<LoginPage> {
     final res = await widget.state.auth.login(_userCtrl.text, _passCtrl.text);
     if (!mounted) return;
     if (res.ok) {
+      // Sync Hik-Partner Pro API config managed in M2S Admin Dashboard
+      final cfg = await widget.state.auth.fetchCloudConfig();
+      if (cfg != null) {
+        final ak = '${cfg['hpp_app_key'] ?? ''}'.trim();
+        final sk = '${cfg['hpp_secret_key'] ?? ''}'.trim();
+        final safe = '${cfg['hpp_safe_key'] ?? ''}'.trim();
+        if (ak.isNotEmpty && sk.isNotEmpty) {
+          widget.state.settings.hppAppKey = ak;
+          widget.state.settings.hppSecretKey = sk;
+          if (safe.isNotEmpty) widget.state.settings.hppSafeKey = safe;
+          await widget.state.settings.save();
+        }
+      }
       await widget.state.refreshAll();
     } else {
       setState(() {
@@ -55,19 +68,31 @@ class _LoginPageState extends State<LoginPage> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Row(
+                  Row(
                     children: [
-                      Icon(Icons.videocam, color: Color(0xFFD32F2F), size: 30),
-                      SizedBox(width: 10),
-                      Column(
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: Image.asset(
+                          'assets/ccms_icon.png',
+                          width: 44,
+                          height: 44,
+                          errorBuilder: (_, _, _) => const Icon(
+                            Icons.videocam,
+                            color: Color(0xFFD32F2F),
+                            size: 36,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      const Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Hik TPP Monitor',
-                            style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                            'CCMS',
+                            style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
                           ),
                           Text(
-                            'MS Dashboard CCTV Login',
+                            'Cloud CCTV Monitoring System · M2S Login',
                             style: TextStyle(fontSize: 12, color: Colors.white60),
                           ),
                         ],
