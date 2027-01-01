@@ -88,12 +88,14 @@ class CctvUser {
 /// Connects to MS Dashboard Supabase (`ho_auth` + `cctv_users`) for CCTV authentication
 /// and per-user device/camera access control.
 class MsAuthService extends ChangeNotifier {
+  static const String m2sApiBase = 'https://m2s.space/api';
   static const String supabaseUrl = 'https://zellqsyvjfgnlwredhtt.supabase.co';
   static const String anonKey =
       'sb_publishable_-AUTIjFF1f7h2X71pwgqGw_C7fXkQO3';
   static const String _sessionKey = 'ms_cctv_user_session';
 
   CctvUser? currentUser;
+  Map<String, dynamic>? lastCloudConfig;
 
   bool get isLoggedIn => currentUser != null;
   bool get isAdmin => currentUser?.isAdmin ?? false;
@@ -135,7 +137,8 @@ class MsAuthService extends ChangeNotifier {
 
   Future<void> logout() => _saveSession(null);
 
-  /// Authenticates against `cctv_users` first, then falls back to MS Dashboard `ho_auth`.
+  /// Authenticates against M2S Dashboard (`https://m2s.space/api/ccms/auth/login`) first,
+  /// then falls back to `cctv_users` / `ho_auth`.
   Future<({bool ok, String message})> login(String username, String password) async {
     final u = username.trim();
     final pw = password.trim();
@@ -144,6 +147,35 @@ class MsAuthService extends ChangeNotifier {
     }
 
     try {
+      // 0. Primary: M2S Admin Dashboard CCMS Auth API (includes Subscription + Hik-Partner Pro API config)
+      try {
+        final m2sRes = await http
+            .post(
+              Uri.parse('$m2sApiBase/ccms/auth/login'),
+              headers: const {'Content-Type': 'application/json'},
+              body: jsonEncode({'username': u, 'password': pw}),
+            )
+            .timeout(const Duration(seconds: 10));
+        if (m2sRes.statusCode == 200) {
+          final body = jsonDecode(utf8.decode(m2sRes.bodyBytes)) as Map<String, dynamic>;
+          if (body['ok'] == true && body['user'] is Map<String, dynamic>) {
+            final user = CctvUser.fromJson(body['user'] as Map<String, dynamic>);
+            if (body['config'] is Map<String, dynamic>) {
+              lastCloudConfig = body['config'] as Map<String, dynamic>;
+            }
+            await _saveSession(user);
+            return (ok: true, message: 'Logged in via M2S Dashboard as $u');
+          }
+        } else if (m2sRes.statusCode == 401 ||
+            m2sRes.statusCode == 402 ||
+            m2sRes.statusCode == 403) {
+          final body = jsonDecode(utf8.decode(m2sRes.bodyBytes)) as Map<String, dynamic>;
+          return (ok: false, message: '${body['error'] ?? 'Access denied by M2S Dashboard'}');
+        }
+      } catch (_) {
+        // Fall through to legacy Supabase lookup if M2S CCMS endpoint is not yet deployed
+      }
+
       // 1. Check cctv_users table
       final cctvUri = Uri.parse(
         '$supabaseUrl/rest/v1/cctv_users?username=eq.${Uri.encodeQueryComponent(u)}&limit=1',
@@ -205,8 +237,9 @@ class MsAuthService extends ChangeNotifier {
     }
   }
 
-  /// Fetches Hik-Partner Pro API credentials & download links managed in M2S Admin Dashboard (`cctv_config`).
+  /// Fetches Hik-Partner Pro API credentials & download links managed in M2S Admin Dashboard.
   Future<Map<String, dynamic>?> fetchCloudConfig() async {
+    if (lastCloudConfig != null) return lastCloudConfig;
     try {
       final uri = Uri.parse('$supabaseUrl/rest/v1/cctv_config?id=eq.1&limit=1');
       final res = await http.get(uri, headers: _headers).timeout(const Duration(seconds: 10));
