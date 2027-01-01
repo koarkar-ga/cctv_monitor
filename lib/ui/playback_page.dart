@@ -99,6 +99,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
       _seekSeconds = (r.start.hour * 3600 + r.start.minute * 60 + r.start.second).toDouble();
     });
     widget.state.playbackRequest.value = null;
+    _search();
     _playByTime(r.start, r.end);
   }
 
@@ -446,8 +447,13 @@ class _PlaybackPageState extends State<PlaybackPage> {
                           ),
                         ),
                     ],
-                    onChanged: (id) =>
-                        setState(() => _camera = cams.firstWhere((c) => c.id == id)),
+                    onChanged: (id) {
+                      setState(() {
+                        _camera = cams.firstWhere((c) => c.id == id);
+                        _segments = [];
+                      });
+                      _search();
+                    },
                   ),
                   OutlinedButton.icon(
                     icon: const Icon(Icons.calendar_today, size: 16),
@@ -459,7 +465,13 @@ class _PlaybackPageState extends State<PlaybackPage> {
                         firstDate: DateTime(2015),
                         lastDate: DateTime.now(),
                       );
-                      if (d != null) setState(() => _day = d);
+                      if (d != null) {
+                        setState(() {
+                          _day = d;
+                          _segments = [];
+                        });
+                        if (_camera != null) _search();
+                      }
                     },
                   ),
                   OutlinedButton(
@@ -715,7 +727,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
                 ],
               ),
             ),
-            // Horizontal Scrollable Time Ruler (Hik-Connect style) with Live Current Play Time
+            // Horizontal Scrollable Time Ruler (Green = Recorded, No Color = Empty, Icons = Human/Vehicle/Motion)
             if (!_isFullscreen)
               PlaybackTimelineRuler(
                 day: _day,
@@ -723,6 +735,15 @@ class _PlaybackPageState extends State<PlaybackPage> {
                 minSeconds: minSec,
                 maxSeconds: maxSec,
                 segments: _segments,
+                events: _camera == null
+                    ? const []
+                    : widget.state.alerts.events
+                        .where((e) =>
+                            e.cameraId == _camera!.id ||
+                            (e.deviceSerial.isNotEmpty &&
+                                e.deviceSerial == _camera!.deviceSerial &&
+                                e.channelId == _camera!.channel))
+                        .toList(),
                 isPlaying: _isPlaying,
                 isPaused: _paused,
                 onChanged: (v) => setState(() => _seekSeconds = v),
