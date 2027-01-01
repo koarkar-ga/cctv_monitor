@@ -103,6 +103,26 @@ void CALLBACK SearchCallback(int /*iSearchHandle*/, int iType,
   }
 }
 
+struct DownloadContext {
+  std::mutex mtx;
+  std::condition_variable cv;
+  bool done = false;
+  bool failed = false;
+};
+
+void CALLBACK DownloadDoneCallback(int /*iDownloadHandle*/, int iType,
+                                   int iSubType, char* const /*pData*/,
+                                   int /*iLen*/, void* pUser) {
+  auto* ctx = static_cast<DownloadContext*>(pUser);
+  if (!ctx) return;
+  if (iType == 1 && (iSubType == INS_DOWNLOAD_STOP || iSubType == INS_DOWNLOAD_EXCEPTION)) {
+    std::lock_guard<std::mutex> lock(ctx->mtx);
+    ctx->failed = (iSubType == INS_DOWNLOAD_EXCEPTION);
+    ctx->done = true;
+    ctx->cv.notify_one();
+  }
+}
+
 void CopySafeString(char* dst, size_t dst_size, const std::string& src) {
   if (dst_size == 0) return;
   size_t n = src.size() < (dst_size - 1) ? src.size() : (dst_size - 1);
@@ -550,6 +570,102 @@ void HpNetSdkBridge::HandleMethodCall(
     ofs.close();
     HPNet_FreeBuf(buf);
     result->Success(flutter::EncodableValue(path));
+    return;
+  }
+
+  if (method == "zoomPlayback") {
+    const int slot_id = GetIntArg(args, "slotId", 100);
+    const double factor = GetDoubleArg(args, "factor", 1.0);
+    int handle = -1;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      auto it = playback_handles_.find(slot_id);
+      if (it != playback_handles_.end()) handle = it->second;
+    }
+    if (handle < 0) {
+      result->Success(flutter::EncodableValue(false));
+      return;
+    }
+    if (factor <= 1.0) {
+      HPNet_RECT rect{};
+      bool ok = HPNet_PlayBackZoomIn(handle, 0, nullptr, &rect, false);
+      result->Success(flutter::EncodableValue(ok));
+      return;
+    }
+    LONG w = 0, h = 0;
+    if (!HPNet_GetPlayBackPictureSize(handle, &w, &h) || w <= 0 || h <= 0) {
+      w = 1920;
+      h = 1080;
+    }
+    const double sub_w = static_cast<double>(w) / factor;
+    const double sub_h = static_cast<double>(h) / factor;
+    HPNet_RECT rect{};
+    rect.left = static_cast<unsigned long>((w - sub_w) / 2.0);
+    rect.top = static_cast<unsigned long>((h - sub_h) / 2.0);
+    rect.right = static_cast<unsigned long>(rect.left + sub_w);
+    rect.bottom = static_cast<unsigned long>(rect.top + sub_h);
+    bool ok = HPNet_PlayBackZoomIn(handle, 0, nullptr, &rect, true);
+    result->Success(flutter::EncodableValue(ok));
+    return;
+  }
+
+  if (method == "downloadClip") {
+    const std::string serial = GetStringArg(args, "deviceSerial");
+    const int ch = GetIntArg(args, "channelNo", 1);
+    const std::string start_str = GetStringArg(args, "startTimeStr");
+    const std::string stop_str = GetStringArg(args, "stopTimeStr");
+    const std::string safe_key = GetStringArg(args, "safeKey");
+
+    char user_profile[MAX_PATH]{};
+    DWORD n = GetEnvironmentVariableA("USERPROFILE", user_profile, MAX_PATH);
+    std::string out_dir = (n > 0 && n < MAX_PATH)
+                              ? (std::string(user_profile) + "\\Downloads")
+                              : ".";
+    CreateDirectoryA(out_dir.c_str(), nullptr);
+    auto ts = std::chrono::duration_cast<std::chrono::milliseconds>(
+                  std::chrono::system_clock::now().time_since_epoch())
+                  .count();
+    std::string out_path = out_dir + "\\hik_clip_" + serial + "_ch" +
+                           std::to_string(ch) + "_" + std::to_string(ts) +
+                           ".mp4";
+
+    auto shared_result = std::shared_ptr<
+        flutter::MethodResult<flutter::EncodableValue>>(std::move(result));
+    std::thread([serial, ch, start_str, stop_str, safe_key, out_path,
+                 shared_result]() {
+      DownloadContext ctx;
+      HPNet_DOWNLOAD_PARAM param{};
+      param.iChannelNo = ch;
+      param.pDataCallBack = DownloadDoneCallback;
+      CopySafeString(param.szStartTime, sizeof(param.szStartTime), start_str);
+      CopySafeString(param.szStopTime, sizeof(param.szStopTime), stop_str);
+      CopySafeString(param.szSafeKey, sizeof(param.szSafeKey), safe_key);
+      CopySafeString(param.szSaveFile, sizeof(param.szSaveFile), out_path);
+
+      int h = HPNet_StartDownloadFile(serial.c_str(), &param, &ctx);
+      if (h < 0) {
+        shared_result->Error("DOWNLOAD_FAILED",
+                             "HPNet_StartDownloadFile failed, error=" +
+                                 std::to_string(HPNet_GetLastError()));
+        return;
+      }
+      {
+        std::unique_lock<std::mutex> lock(ctx.mtx);
+        ctx.cv.wait_for(lock, std::chrono::seconds(120),
+                        [&ctx]() { return ctx.done; });
+      }
+      HPNet_StopDownloadFile(h);
+      if (ctx.failed) {
+        shared_result->Error("DOWNLOAD_FAILED", "Download interrupted/failed");
+        return;
+      }
+      shared_result->Success(flutter::EncodableValue(out_path));
+    }).detach();
+    return;
+  }
+
+  if (method == "stopDownload") {
+    result->Success(flutter::EncodableValue(true));
     return;
   }
 

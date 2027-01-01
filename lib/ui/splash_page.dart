@@ -1,7 +1,11 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../models/models.dart';
 import '../services/app_state.dart';
+import '../services/update_service.dart';
 import 'home_shell.dart';
 
 class _BootStep {
@@ -11,12 +15,8 @@ class _BootStep {
   String detail = '';
 }
 
-/// Startup splash screen that checks:
-/// 1. Local settings & asset server
-/// 2. User account login session (MS Dashboard / CCTV Users)
-/// 3. Hik-Partner Pro / Cloud API connection
-/// 4. Devices & Cameras inventory
-/// Then routes directly to Live Screen (if logged in) or Login Page (if not).
+/// Startup splash screen displaying branding (MOONSUN IT Team, Developed By Arkar Phyo,
+/// current version) and running startup checks before routing to Live Screen or Login Page.
 class SplashPage extends StatefulWidget {
   const SplashPage({super.key, required this.state});
   final AppState state;
@@ -42,11 +42,13 @@ class _SplashPageState extends State<SplashPage> {
   Future<void> _runChecks() async {
     final s = widget.state;
 
-    // Step 0: Asset server & settings
+    // Step 0: Asset server (desktop only) & settings
     _setStep(0, 'running', 'Loading configuration…');
     try {
-      await s.assetServer.start();
-      await s.settings.load();
+      if (!kIsWeb && (Platform.isMacOS || Platform.isWindows || Platform.isLinux)) {
+        await s.assetServer.start().timeout(const Duration(seconds: 4));
+      }
+      await s.settings.load().timeout(const Duration(seconds: 4));
       _setStep(0, 'ok', 'Configuration loaded');
     } catch (e) {
       _setStep(0, 'warn', '$e');
@@ -54,16 +56,20 @@ class _SplashPageState extends State<SplashPage> {
 
     // Step 1: User account login check
     _setStep(1, 'running', 'Checking MS Dashboard session…');
-    await s.auth.loadSession();
-    s.attachAuthListener();
-    final loggedIn = s.auth.isLoggedIn;
-    _setStep(
-      1,
-      loggedIn ? 'ok' : 'warn',
-      loggedIn
-          ? 'Signed in as ${s.auth.currentUser!.username}'
-          : 'Not signed in — will open Login Page',
-    );
+    try {
+      await s.auth.loadSession().timeout(const Duration(seconds: 4));
+      s.attachAuthListener();
+      final loggedIn = s.auth.isLoggedIn;
+      _setStep(
+        1,
+        loggedIn ? 'ok' : 'warn',
+        loggedIn
+            ? 'Signed in as ${s.auth.currentUser!.username}'
+            : 'Not signed in — will open Login Page',
+      );
+    } catch (e) {
+      _setStep(1, 'warn', '$e');
+    }
 
     // Step 2: Hik-Partner Pro / Backend API check
     _setStep(2, 'running', 'Verifying API credentials…');
@@ -72,11 +78,11 @@ class _SplashPageState extends State<SplashPage> {
         if (s.settings.hppAppKey.isEmpty || s.settings.hppSecretKey.isEmpty) {
           _setStep(2, 'warn', 'Hik-Partner Pro API Key not configured yet');
         } else {
-          final creds = await s.hpp.getSdkCredentials();
+          final creds = await s.hpp.getSdkCredentials().timeout(const Duration(seconds: 8));
           _setStep(2, 'ok', 'Connected (${creds.areaDomain})');
         }
       } else if (s.settings.mode == ConnectionMode.hikConnectTeams) {
-        await s.hct.fetchAreas();
+        await s.hct.fetchAreas().timeout(const Duration(seconds: 8));
         _setStep(2, 'ok', 'Hik-Connect for Teams API connected');
       } else {
         _setStep(2, 'ok', 'DeviceGateway ready (${s.settings.gatewayUrl})');
@@ -88,7 +94,7 @@ class _SplashPageState extends State<SplashPage> {
     // Step 3: Devices & cameras check
     _setStep(3, 'running', 'Fetching devices & cameras…');
     try {
-      await s.refreshAll();
+      await s.refreshAll().timeout(const Duration(seconds: 10));
       final devCount = s.allDevices.length;
       final camCount = s.cameras.length;
       if (s.cameraError != null) {
@@ -101,7 +107,7 @@ class _SplashPageState extends State<SplashPage> {
     }
 
     s.alerts.start();
-    await Future<void>.delayed(const Duration(milliseconds: 450));
+    await Future<void>.delayed(const Duration(milliseconds: 500));
     if (!mounted) return;
 
     Navigator.of(context).pushReplacement(
@@ -138,82 +144,109 @@ class _SplashPageState extends State<SplashPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 460),
-          child: Card(
-            margin: const EdgeInsets.all(24),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-              side: const BorderSide(color: Colors.white12),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(28),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Row(
+      backgroundColor: const Color(0xFF0D1117),
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 460),
+              child: Card(
+                margin: const EdgeInsets.all(20),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                  side: const BorderSide(color: Colors.white12),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Icon(Icons.videocam_rounded, color: Color(0xFFD32F2F), size: 36),
-                      SizedBox(width: 12),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                      const Row(
                         children: [
-                          Text(
-                            'Hik TPP Monitor',
-                            style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
-                          ),
-                          Text(
-                            'MS Dashboard · Hik-Partner Pro CCTV',
-                            style: TextStyle(fontSize: 12, color: Colors.white60),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 24),
-                  const LinearProgressIndicator(minHeight: 3),
-                  const SizedBox(height: 20),
-                  for (final step in _steps)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 6),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Padding(
-                            padding: const EdgeInsets.only(top: 2),
-                            child: _iconFor(step.status),
-                          ),
-                          const SizedBox(width: 12),
+                          Icon(Icons.videocam_rounded, color: Color(0xFFD32F2F), size: 38),
+                          SizedBox(width: 12),
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  step.label,
-                                  style: const TextStyle(
-                                    fontSize: 13.5,
-                                    fontWeight: FontWeight.w500,
+                                  'Hik TPP Monitor',
+                                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+                                ),
+                                Text(
+                                  'MOONSUN IT Team',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: Color(0xFFFF8A80),
                                   ),
                                 ),
-                                if (step.detail.isNotEmpty)
-                                  Text(
-                                    step.detail,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 11.5,
-                                      color: Colors.white60,
-                                    ),
-                                  ),
                               ],
                             ),
                           ),
                         ],
                       ),
-                    ),
-                ],
+                      const SizedBox(height: 18),
+                      const LinearProgressIndicator(minHeight: 3),
+                      const SizedBox(height: 18),
+                      for (final step in _steps)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.only(top: 2),
+                                child: _iconFor(step.status),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      step.label,
+                                      style: const TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                    if (step.detail.isNotEmpty)
+                                      Text(
+                                        step.detail,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 11.5,
+                                          color: Colors.white60,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      const SizedBox(height: 18),
+                      const Divider(),
+                      const SizedBox(height: 8),
+                      const Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            'Developed By Arkar Phyo',
+                            style: TextStyle(fontSize: 12, color: Colors.white70),
+                          ),
+                          Text(
+                            'v${UpdateService.currentVersion} (Build ${UpdateService.currentBuildNumber})',
+                            style: TextStyle(fontSize: 12, color: Colors.white54),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
           ),

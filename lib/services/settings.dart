@@ -27,6 +27,7 @@ class AppSettings extends ChangeNotifier {
 
   String streamType = 'sub'; // main | sub
   bool notificationsEnabled = false; // Default OFF
+  String androidLayoutMode = 'auto'; // auto | mobile | tablet
   String updateManifestUrl =
       'https://itstorage.sgp1.digitaloceanspaces.com/hik-tpp-monitor/latest.json';
   bool autoCheckUpdates = true;
@@ -57,6 +58,7 @@ class AppSettings extends ChangeNotifier {
     password = p.getString('password') ?? password;
     streamType = p.getString('streamType') ?? streamType;
     notificationsEnabled = p.getBool('notificationsEnabled') ?? false;
+    androidLayoutMode = p.getString('androidLayoutMode') ?? 'auto';
     updateManifestUrl = p.getString('updateManifestUrl') ?? updateManifestUrl;
     autoCheckUpdates = p.getBool('autoCheckUpdates') ?? autoCheckUpdates;
 
@@ -98,6 +100,7 @@ class AppSettings extends ChangeNotifier {
     await p.setString('password', password);
     await p.setString('streamType', streamType);
     await p.setBool('notificationsEnabled', notificationsEnabled);
+    await p.setString('androidLayoutMode', androidLayoutMode);
     await p.setString('updateManifestUrl', updateManifestUrl);
     await p.setBool('autoCheckUpdates', autoCheckUpdates);
     await p.setString('deviceAliases', jsonEncode(deviceAliases));

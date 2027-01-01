@@ -223,6 +223,40 @@ class HpNetSdkService {
     return _channel.invokeMethod<String>('capture', {'slotId': slotId});
   }
 
+  Future<bool> zoomPlayback(int slotId, double factor) async {
+    if (!isSupported) return false;
+    return (await _channel.invokeMethod<bool>('zoomPlayback', {
+          'slotId': slotId,
+          'factor': factor,
+        })) ??
+        false;
+  }
+
+  Future<String?> downloadClip({
+    required String deviceSerial,
+    required int channelNo,
+    required DateTime start,
+    required DateTime end,
+    String safeKey = '',
+  }) async {
+    if (!isSupported) return null;
+    final fmt = DateFormat('yyyy-MM-dd HH:mm:ss');
+    return _channel.invokeMethod<String>('downloadClip', {
+      'deviceSerial': deviceSerial,
+      'channelNo': channelNo,
+      'startMs': start.millisecondsSinceEpoch,
+      'endMs': end.millisecondsSinceEpoch,
+      'startTimeStr': fmt.format(start),
+      'stopTimeStr': fmt.format(end),
+      'safeKey': safeKey,
+    });
+  }
+
+  Future<void> stopDownload() async {
+    if (!isSupported) return;
+    await _channel.invokeMethod('stopDownload');
+  }
+
   Future<void> stopAll() async {
     if (!isSupported) return;
     await _channel.invokeMethod('stopAll');

@@ -46,6 +46,7 @@ class _LivePageState extends State<LivePage> {
   int _channelLayout = 4; // 1 (1x1), 4 (2x2), 9 (3x3 max)
   int _selectedWnd = 0;
   String? _selectedDeviceKey;
+  Camera? _activeCamera;
   List<Camera> _pagedCameras = [];
   String _pagedDeviceName = '';
   int _currentPage = 0;
@@ -220,6 +221,7 @@ class _LivePageState extends State<LivePage> {
 
   Future<void> _playCamera(Camera cam) async {
     setState(() {
+      _activeCamera = cam;
       _status = 'Requesting live stream for ${cam.name}…';
       _isError = false;
     });
@@ -248,6 +250,7 @@ class _LivePageState extends State<LivePage> {
 
     setState(() {
       _selectedDeviceKey = dev.key;
+      _activeCamera = cams.first;
       _pagedCameras = cams;
       _pagedDeviceName = dev.name;
       _channelLayout = targetLayout;
@@ -362,6 +365,19 @@ class _LivePageState extends State<LivePage> {
                       icon: const Icon(Icons.play_arrow, size: 16),
                       label: Text('Play All (${selectedDev.cameras.take(32).length} ch)'),
                       onPressed: _playingBatch ? null : () => _playAllDeviceChannels(selectedDev),
+                    ),
+                  if (_activeCamera != null &&
+                      (state.auth.isAdmin || (state.auth.currentUser?.canPlayback ?? true)))
+                    FilledButton.icon(
+                      icon: const Icon(Icons.history, size: 16),
+                      label: Text(
+                        'Playback: ${_activeCamera!.name}',
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      onPressed: () {
+                        state.hpNetSdk.hideAllSlots();
+                        state.openCameraPlayback(_activeCamera!);
+                      },
                     ),
                   if (hasPages) ...[
                     OutlinedButton.icon(
@@ -480,183 +496,198 @@ class _LivePageState extends State<LivePage> {
             ),
             const Divider(height: 1),
             Expanded(
-              child: Row(
-                children: [
-                  SizedBox(
-                    width: 280,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.all(8),
-                          child: TextField(
-                            controller: _searchCtrl,
-                            onChanged: (v) => setState(() => _query = v),
-                            decoration: InputDecoration(
-                              hintText: 'Search device or camera…',
-                              prefixIcon: const Icon(Icons.search, size: 18),
-                              suffixIcon: _query.isNotEmpty
-                                  ? IconButton(
-                                      icon: const Icon(Icons.clear, size: 16),
-                                      onPressed: () {
-                                        _searchCtrl.clear();
-                                        setState(() => _query = '');
-                                      },
-                                    )
-                                  : null,
-                              isDense: true,
-                              border: const OutlineInputBorder(),
-                            ),
+              child: LayoutBuilder(
+                builder: (_, box) {
+                  final pref = state.settings.androidLayoutMode;
+                  final isMobile = pref == 'mobile' || (pref == 'auto' && box.maxWidth < 700);
+
+                  final treeWidget = Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.all(8),
+                        child: TextField(
+                          controller: _searchCtrl,
+                          onChanged: (v) => setState(() => _query = v),
+                          decoration: InputDecoration(
+                            hintText: 'Search device or camera…',
+                            prefixIcon: const Icon(Icons.search, size: 18),
+                            suffixIcon: _query.isNotEmpty
+                                ? IconButton(
+                                    icon: const Icon(Icons.clear, size: 16),
+                                    onPressed: () {
+                                      _searchCtrl.clear();
+                                      setState(() => _query = '');
+                                    },
+                                  )
+                                : null,
+                            isDense: true,
+                            border: const OutlineInputBorder(),
                           ),
                         ),
-                        if (state.cameraError != null)
-                          Container(
-                            color: Colors.red.shade900.withValues(alpha: 0.7),
-                            padding: const EdgeInsets.all(8),
-                            child: Text(
-                              state.cameraError!,
-                              style: const TextStyle(fontSize: 12),
-                            ),
-                          ),
-                        Expanded(
-                          child: nodes.isEmpty
-                              ? const Center(child: Text('No devices or cameras found'))
-                              : ListView.builder(
-                                  itemCount: nodes.length,
-                                  itemBuilder: (_, i) {
-                                    final dev = nodes[i];
-                                    final isDevSel = _selectedDeviceKey == dev.key;
-                                    return ExpansionTile(
-                                      key: PageStorageKey('dev-${dev.key}'),
-                                      initiallyExpanded: i == 0,
-                                      backgroundColor: isDevSel
-                                          ? const Color(0xFFD32F2F).withValues(alpha: 0.08)
-                                          : null,
-                                      tilePadding: const EdgeInsets.symmetric(horizontal: 8),
-                                      childrenPadding: const EdgeInsets.only(left: 14),
-                                      onExpansionChanged: (_) =>
-                                          setState(() => _selectedDeviceKey = dev.key),
-                                      leading: Icon(
-                                        Icons.router_outlined,
-                                        size: 18,
-                                        color: dev.online ? Colors.greenAccent : Colors.grey,
-                                      ),
-                                      title: Text(
-                                        dev.name,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                      subtitle: Text(
-                                        '${dev.subtitle}${dev.subtitle.isEmpty ? '' : ' · '}${dev.cameras.length} ch',
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(fontSize: 11),
-                                      ),
-                                      trailing: dev.cameras.isEmpty
-                                          ? null
-                                          : IconButton(
-                                              tooltip:
-                                                  'Play All Channels (${dev.cameras.take(32).length})',
-                                              icon: const Icon(
-                                                Icons.play_circle_fill,
-                                                color: Color(0xFFD32F2F),
-                                                size: 22,
-                                              ),
-                                              onPressed: _playingBatch
-                                                  ? null
-                                                  : () => _playAllDeviceChannels(dev),
-                                            ),
-                                      children: dev.cameras.isEmpty
-                                          ? const [
-                                              Padding(
-                                                padding: EdgeInsets.symmetric(
-                                                    horizontal: 12, vertical: 8),
-                                                child: Align(
-                                                  alignment: Alignment.centerLeft,
-                                                  child: Text(
-                                                    'No channels',
-                                                    style: TextStyle(
-                                                        fontSize: 12, color: Colors.white54),
-                                                  ),
-                                                ),
-                                              ),
-                                            ]
-                                          : [
-                                              for (final c in dev.cameras)
-                                                ListTile(
-                                                  dense: true,
-                                                  visualDensity: VisualDensity.compact,
-                                                  leading: Icon(
-                                                    Icons.videocam,
-                                                    size: 16,
-                                                    color: c.online
-                                                        ? Colors.lightGreenAccent
-                                                        : Colors.grey,
-                                                  ),
-                                                  title: Text(
-                                                    c.name,
-                                                    overflow: TextOverflow.ellipsis,
-                                                    style: const TextStyle(fontSize: 12.5),
-                                                  ),
-                                                  subtitle: Text(
-                                                    'Ch ${c.channel}',
-                                                    style: const TextStyle(fontSize: 11),
-                                                  ),
-                                                  onTap: () {
-                                                    setState(() => _selectedDeviceKey = dev.key);
-                                                    _playCamera(c);
-                                                  },
-                                                ),
-                                            ],
-                                    );
-                                  },
-                                ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const VerticalDivider(width: 1),
-                  Expanded(
-                    child: AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 280),
-                      transitionBuilder: (child, anim) => SlideTransition(
-                        position: Tween<Offset>(
-                          begin: Offset(_slideDirection * 0.12, 0),
-                          end: Offset.zero,
-                        ).animate(CurvedAnimation(parent: anim, curve: Curves.easeOutCubic)),
-                        child: FadeTransition(opacity: anim, child: child),
                       ),
-                      child: KeyedSubtree(
-                        key: ValueKey('live-page-$_currentPage-$_channelLayout'),
-                        child: _useHpNative
-                            ? HpNativeVideoGrid(
-                                sdk: state.hpNetSdk,
-                                channelLayout: _channelLayout,
-                                selectedSlot: _selectedWnd,
-                                slotLabels: _slotLabels,
-                                onSlotSelected: (w) => setState(() => _selectedWnd = w),
-                              )
-                            : JsDecoderPlayer(
-                                serverBaseUrl: state.assetServer.baseUrl,
-                                controller: _player,
-                                initialSplit: _jsSplit,
-                                maxSplit: 3,
-                                onWindowSelected: (w) => setState(() => _selectedWnd = w),
-                                onStatus: (m) => setState(() {
-                                  _status = m;
-                                  _isError = false;
-                                }),
-                                onError: (m) => setState(() {
-                                  _status = m;
-                                  _isError = true;
-                                }),
+                      if (state.cameraError != null)
+                        Container(
+                          color: Colors.red.shade900.withValues(alpha: 0.7),
+                          padding: const EdgeInsets.all(8),
+                          child: Text(
+                            state.cameraError!,
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ),
+                      Expanded(
+                        child: nodes.isEmpty
+                            ? const Center(child: Text('No devices or cameras found'))
+                            : ListView.builder(
+                                itemCount: nodes.length,
+                                itemBuilder: (_, i) {
+                                  final dev = nodes[i];
+                                  final isDevSel = _selectedDeviceKey == dev.key;
+                                  return ExpansionTile(
+                                    key: PageStorageKey('dev-${dev.key}'),
+                                    initiallyExpanded: i == 0,
+                                    backgroundColor: isDevSel
+                                        ? const Color(0xFFD32F2F).withValues(alpha: 0.08)
+                                        : null,
+                                    tilePadding: const EdgeInsets.symmetric(horizontal: 8),
+                                    childrenPadding: const EdgeInsets.only(left: 14),
+                                    onExpansionChanged: (_) =>
+                                        setState(() => _selectedDeviceKey = dev.key),
+                                    leading: Icon(
+                                      Icons.router_outlined,
+                                      size: 18,
+                                      color: dev.online ? Colors.greenAccent : Colors.grey,
+                                    ),
+                                    title: Text(
+                                      dev.name,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    subtitle: Text(
+                                      '${dev.subtitle}${dev.subtitle.isEmpty ? '' : ' · '}${dev.cameras.length} ch',
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontSize: 11),
+                                    ),
+                                    trailing: dev.cameras.isEmpty
+                                        ? null
+                                        : IconButton(
+                                            tooltip:
+                                                'Play All Channels (${dev.cameras.take(32).length})',
+                                            icon: const Icon(
+                                              Icons.play_circle_fill,
+                                              color: Color(0xFFD32F2F),
+                                              size: 22,
+                                            ),
+                                            onPressed: _playingBatch
+                                                ? null
+                                                : () => _playAllDeviceChannels(dev),
+                                          ),
+                                    children: dev.cameras.isEmpty
+                                        ? const [
+                                            Padding(
+                                              padding: EdgeInsets.symmetric(
+                                                  horizontal: 12, vertical: 8),
+                                              child: Align(
+                                                alignment: Alignment.centerLeft,
+                                                child: Text(
+                                                  'No channels',
+                                                  style: TextStyle(
+                                                      fontSize: 12, color: Colors.white54),
+                                                ),
+                                              ),
+                                            ),
+                                          ]
+                                        : [
+                                            for (final c in dev.cameras)
+                                              ListTile(
+                                                dense: true,
+                                                visualDensity: VisualDensity.compact,
+                                                leading: Icon(
+                                                  Icons.videocam,
+                                                  size: 16,
+                                                  color: c.online
+                                                      ? Colors.lightGreenAccent
+                                                      : Colors.grey,
+                                                ),
+                                                title: Text(
+                                                  c.name,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: const TextStyle(fontSize: 12.5),
+                                                ),
+                                                subtitle: Text(
+                                                  'Ch ${c.channel}',
+                                                  style: const TextStyle(fontSize: 11),
+                                                ),
+                                                onTap: () {
+                                                  setState(() => _selectedDeviceKey = dev.key);
+                                                  _playCamera(c);
+                                                },
+                                              ),
+                                          ],
+                                  );
+                                },
                               ),
                       ),
+                    ],
+                  );
+
+                  final gridWidget = AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 280),
+                    transitionBuilder: (child, anim) => SlideTransition(
+                      position: Tween<Offset>(
+                        begin: Offset(_slideDirection * 0.12, 0),
+                        end: Offset.zero,
+                      ).animate(CurvedAnimation(parent: anim, curve: Curves.easeOutCubic)),
+                      child: FadeTransition(opacity: anim, child: child),
                     ),
-                  ),
-                ],
+                    child: KeyedSubtree(
+                      key: ValueKey('live-page-$_currentPage-$_channelLayout'),
+                      child: _useHpNative
+                          ? HpNativeVideoGrid(
+                              sdk: state.hpNetSdk,
+                              channelLayout: _channelLayout,
+                              selectedSlot: _selectedWnd,
+                              slotLabels: _slotLabels,
+                              onSlotSelected: (w) => setState(() => _selectedWnd = w),
+                            )
+                          : JsDecoderPlayer(
+                              serverBaseUrl: state.assetServer.baseUrl,
+                              controller: _player,
+                              initialSplit: _jsSplit,
+                              maxSplit: 3,
+                              onWindowSelected: (w) => setState(() => _selectedWnd = w),
+                              onStatus: (m) => setState(() {
+                                _status = m;
+                                _isError = false;
+                              }),
+                              onError: (m) => setState(() {
+                                _status = m;
+                                _isError = true;
+                              }),
+                            ),
+                    ),
+                  );
+
+                  if (isMobile) {
+                    return Column(
+                      children: [
+                        Expanded(flex: 6, child: gridWidget),
+                        const Divider(height: 1),
+                        Expanded(flex: 4, child: treeWidget),
+                      ],
+                    );
+                  }
+                  return Row(
+                    children: [
+                      SizedBox(width: 280, child: treeWidget),
+                      const VerticalDivider(width: 1),
+                      Expanded(child: gridWidget),
+                    ],
+                  );
+                },
               ),
             ),
             Container(

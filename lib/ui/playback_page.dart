@@ -26,11 +26,14 @@ class _PlaybackPageState extends State<PlaybackPage> {
   DateTime _day = DateTime.now();
   TimeOfDay _from = const TimeOfDay(hour: 0, minute: 0);
   TimeOfDay _to = const TimeOfDay(hour: 23, minute: 59);
+  double _seekSeconds = 0; // 0..86399 seconds of _day
   List<RecordingSegment> _segments = [];
   bool _searching = false;
+  bool _downloading = false;
   bool _audioOn = false;
   bool _paused = false;
-  int _speed = 1;
+  int _speed = 1; // -2 (0.5x), 1, 2, 4, 8
+  double _zoom = 1.0; // 1.0, 2.0, 4.0
   String _status = 'Select camera and time range to search or play';
   bool _isError = false;
 
@@ -68,12 +71,20 @@ class _PlaybackPageState extends State<PlaybackPage> {
       _day = r.start;
       _from = TimeOfDay.fromDateTime(r.start);
       _to = TimeOfDay.fromDateTime(r.end);
+      _seekSeconds = (r.start.hour * 3600 + r.start.minute * 60 + r.start.second).toDouble();
     });
     widget.state.playbackRequest.value = null;
     _playByTime(r.start, r.end);
   }
 
   DateTime _at(TimeOfDay t) => DateTime(_day.year, _day.month, _day.day, t.hour, t.minute);
+
+  DateTime _fromSec(double sec) {
+    final s = sec.round().clamp(0, 86399);
+    return DateTime(_day.year, _day.month, _day.day, s ~/ 3600, (s % 3600) ~/ 60, s % 60);
+  }
+
+  String _fmtSec(double sec) => DateFormat('HH:mm:ss').format(_fromSec(sec));
 
   Future<void> _search() async {
     final cam = _camera;
@@ -104,7 +115,8 @@ class _PlaybackPageState extends State<PlaybackPage> {
     if (cam == null) return;
     final s = widget.state.settings;
     setState(() {
-      _status = 'Requesting playback stream…';
+      _seekSeconds = (start.hour * 3600 + start.minute * 60 + start.second).toDouble();
+      _status = 'Requesting playback stream (${DateFormat('HH:mm:ss').format(start)})…';
       _isError = false;
     });
     try {
@@ -126,10 +138,11 @@ class _PlaybackPageState extends State<PlaybackPage> {
         );
         _paused = false;
         _speed = 1;
+        _zoom = 1.0;
       } else if (s.mode == ConnectionMode.hikConnectTeams) {
         final hlsUrl = await widget.state.hct.getHlsUrl(
           cam,
-          type: targetType == 1 ? '3' : '2', // 2=local, 3=cloud
+          type: targetType == 1 ? '3' : '2',
           startTime: start,
           stopTime: end,
         );
@@ -142,7 +155,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
           auth: '${s.username}:${s.password}',
         );
       }
-      setState(() => _status = 'Playing ${cam.name}');
+      setState(() => _status = 'Playing ${cam.name} from ${DateFormat('HH:mm:ss').format(start)}');
     } catch (e) {
       setState(() {
         _status = 'Playback error: $e';
@@ -169,18 +182,140 @@ class _PlaybackPageState extends State<PlaybackPage> {
     });
   }
 
+  Future<void> _showCutDownloadDialog() async {
+    final cam = _camera;
+    if (cam == null) return;
+    if (!_useHpNative) {
+      setState(() {
+        _status = 'Cut & Download MP4 is supported via native HPNetSDK on Windows & Android';
+        _isError = true;
+      });
+      return;
+    }
+    final defaultStart = _fromSec(_seekSeconds);
+    final defaultEnd = defaultStart.add(const Duration(minutes: 2));
+    final startCtrl = TextEditingController(text: DateFormat('HH:mm:ss').format(defaultStart));
+    final endCtrl = TextEditingController(text: DateFormat('HH:mm:ss').format(defaultEnd));
+
+    await widget.state.hpNetSdk.hideAllSlots();
+    if (!mounted) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Cut & Download Clip (${cam.name})'),
+        content: SizedBox(
+          width: 380,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Date: ${DateFormat('yyyy-MM-dd').format(_day)}',
+                  style: const TextStyle(fontSize: 12.5, color: Colors.white70)),
+              const SizedBox(height: 12),
+              TextField(
+                controller: startCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Cut Start Time (HH:mm:ss)',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: endCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Cut End Time (HH:mm:ss)',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton.icon(
+            icon: const Icon(Icons.download),
+            label: const Text('Download MP4'),
+            onPressed: () => Navigator.pop(ctx, true),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+
+    DateTime? parseTime(String text) {
+      final parts = text.trim().split(':').map((e) => int.tryParse(e)).toList();
+      if (parts.length < 2 || parts[0] == null || parts[1] == null) return null;
+      return DateTime(
+        _day.year,
+        _day.month,
+        _day.day,
+        parts[0]!.clamp(0, 23),
+        parts[1]!.clamp(0, 59),
+        (parts.length > 2 ? (parts[2] ?? 0) : 0).clamp(0, 59),
+      );
+    }
+
+    final cutStart = parseTime(startCtrl.text);
+    final cutEnd = parseTime(endCtrl.text);
+    if (cutStart == null || cutEnd == null || !cutEnd.isAfter(cutStart)) {
+      setState(() {
+        _status = 'Invalid Cut time range (End Time must be after Start Time)';
+        _isError = true;
+      });
+      return;
+    }
+
+    setState(() {
+      _downloading = true;
+      _status =
+          'Downloading clip ${DateFormat('HH:mm:ss').format(cutStart)} – ${DateFormat('HH:mm:ss').format(cutEnd)}…';
+      _isError = false;
+    });
+    try {
+      await widget.state.ensureHpNetSdkInitialized();
+      final savedPath = await widget.state.hpNetSdk.downloadClip(
+        deviceSerial: cam.deviceSerial,
+        channelNo: cam.channel,
+        start: cutStart,
+        end: cutEnd,
+        safeKey: widget.state.settings.hppSafeKey,
+      );
+      if (mounted) {
+        setState(() {
+          _status = savedPath != null
+              ? 'Clip downloaded: $savedPath'
+              : 'Clip download returned no file';
+          _isError = savedPath == null;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _status = 'Download failed: $e';
+          _isError = true;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _downloading = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: widget.state,
       builder: (_, _) {
         final cams = widget.state.cameras;
+        final minSec = (_from.hour * 3600 + _from.minute * 60).toDouble();
+        final maxSec = (_to.hour * 3600 + _to.minute * 60 + 59).toDouble().clamp(minSec + 60, 86399.0);
+        final sliderVal = _seekSeconds.clamp(minSec, maxSec);
+
         return Column(
           children: [
             Padding(
               padding: const EdgeInsets.all(8),
               child: Wrap(
-                spacing: 10,
+                spacing: 8,
                 runSpacing: 8,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
@@ -233,13 +368,15 @@ class _PlaybackPageState extends State<PlaybackPage> {
                   ),
                   FilledButton.icon(
                     icon: const Icon(Icons.play_arrow),
-                    label: const Text('Play by Time'),
-                    onPressed: _camera == null ? null : () => _playByTime(_at(_from), _at(_to)),
+                    label: const Text('Play'),
+                    onPressed: _camera == null
+                        ? null
+                        : () => _playByTime(_fromSec(sliderVal), _at(_to)),
                   ),
                   if (_useHpNative)
                     IconButton(
                       tooltip: _paused ? 'Resume' : 'Pause',
-                      icon: Icon(_paused ? Icons.play_arrow : Icons.pause),
+                      icon: Icon(_paused ? Icons.play_circle_outline : Icons.pause_circle_outline),
                       onPressed: () {
                         setState(() => _paused = !_paused);
                         if (_paused) {
@@ -250,30 +387,6 @@ class _PlaybackPageState extends State<PlaybackPage> {
                       },
                     ),
                   IconButton(
-                    tooltip: 'Slow forward',
-                    icon: const Icon(Icons.fast_rewind),
-                    onPressed: () {
-                      if (_useHpNative) {
-                        _speed = _speed == -2 ? -4 : -2;
-                        widget.state.hpNetSdk.setPlaybackSpeed(_pbSlotId, _speed);
-                      } else {
-                        _player.slow(0);
-                      }
-                    },
-                  ),
-                  IconButton(
-                    tooltip: 'Fast forward',
-                    icon: const Icon(Icons.fast_forward),
-                    onPressed: () {
-                      if (_useHpNative) {
-                        _speed = _speed == 2 ? 4 : 2;
-                        widget.state.hpNetSdk.setPlaybackSpeed(_pbSlotId, _speed);
-                      } else {
-                        _player.fast(0);
-                      }
-                    },
-                  ),
-                  IconButton(
                     tooltip: 'Stop',
                     icon: const Icon(Icons.stop),
                     onPressed: () {
@@ -283,6 +396,56 @@ class _PlaybackPageState extends State<PlaybackPage> {
                         _player.stop(0);
                       }
                     },
+                  ),
+                  // Forward Speed selector
+                  DropdownButton<int>(
+                    value: _speed,
+                    underline: const SizedBox.shrink(),
+                    items: const [
+                      DropdownMenuItem(value: -2, child: Text('0.5×')),
+                      DropdownMenuItem(value: 1, child: Text('1×')),
+                      DropdownMenuItem(value: 2, child: Text('2×')),
+                      DropdownMenuItem(value: 4, child: Text('4×')),
+                      DropdownMenuItem(value: 8, child: Text('8×')),
+                    ],
+                    onChanged: (v) {
+                      if (v == null) return;
+                      setState(() => _speed = v);
+                      if (_useHpNative) {
+                        widget.state.hpNetSdk.setPlaybackSpeed(_pbSlotId, v);
+                      } else if (v > 1) {
+                        _player.fast(0);
+                      } else if (v < 0) {
+                        _player.slow(0);
+                      }
+                    },
+                  ),
+                  // Digital Zoom selector
+                  if (_useHpNative)
+                    SegmentedButton<double>(
+                      segments: const [
+                        ButtonSegment(value: 1.0, label: Text('1×')),
+                        ButtonSegment(value: 2.0, label: Text('2×')),
+                        ButtonSegment(value: 4.0, label: Text('4×')),
+                      ],
+                      selected: {_zoom},
+                      onSelectionChanged: (v) {
+                        final factor = v.first;
+                        setState(() => _zoom = factor);
+                        widget.state.hpNetSdk.zoomPlayback(_pbSlotId, factor);
+                      },
+                    ),
+                  // Cut & Download button
+                  FilledButton.tonalIcon(
+                    icon: _downloading
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.content_cut, size: 16),
+                    label: const Text('Cut & Download'),
+                    onPressed: _camera == null || _downloading ? null : _showCutDownloadDialog,
                   ),
                   IconButton(
                     tooltip: _audioOn ? 'Mute' : 'Enable audio',
@@ -332,7 +495,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
                 children: [
                   if (_segments.isNotEmpty) ...[
                     SizedBox(
-                      width: 240,
+                      width: 220,
                       child: ListView.separated(
                         itemCount: _segments.length,
                         separatorBuilder: (_, _) => const Divider(height: 1),
@@ -362,7 +525,8 @@ class _PlaybackPageState extends State<PlaybackPage> {
                             slotOffset: _pbSlotId,
                             slotLabels: {
                               if (_camera != null)
-                                _pbSlotId: '${_camera!.name} (HPNetSDK Playback)',
+                                _pbSlotId:
+                                    '${_camera!.name} (Playback · ${_fmtSec(sliderVal)})',
                             },
                           )
                         : JsDecoderPlayer(
@@ -379,6 +543,48 @@ class _PlaybackPageState extends State<PlaybackPage> {
                               _isError = true;
                             }),
                           ),
+                  ),
+                ],
+              ),
+            ),
+            // Time Seeker Bar
+            Container(
+              color: const Color(0xFF141820),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              child: Row(
+                children: [
+                  Text(
+                    _fmtSec(minSec),
+                    style: const TextStyle(fontSize: 11, color: Colors.white60),
+                  ),
+                  Expanded(
+                    child: Slider(
+                      value: sliderVal,
+                      min: minSec,
+                      max: maxSec,
+                      label: _fmtSec(sliderVal),
+                      onChanged: (v) => setState(() => _seekSeconds = v),
+                      onChangeEnd: (v) {
+                        if (_camera != null) {
+                          _playByTime(_fromSec(v), _at(_to));
+                        }
+                      },
+                    ),
+                  ),
+                  Chip(
+                    visualDensity: VisualDensity.compact,
+                    label: Text(
+                      _fmtSec(sliderVal),
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    _fmtSec(maxSec),
+                    style: const TextStyle(fontSize: 11, color: Colors.white60),
                   ),
                 ],
               ),

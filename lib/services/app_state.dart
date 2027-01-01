@@ -166,6 +166,15 @@ class AppState extends ChangeNotifier {
     return gateway.searchRecordings(cam, start, end);
   }
 
+  void openCameraPlayback(Camera cam, {DateTime? start, DateTime? end}) {
+    final now = DateTime.now();
+    playbackRequest.value = PlaybackRequest(
+      cam,
+      start ?? DateTime(now.year, now.month, now.day, 0, 0),
+      end ?? now,
+    );
+  }
+
   void openPlayback(AlarmEvent e) {
     final cam = cameras.where((c) => c.id == e.cameraId).firstOrNull ??
         cameras

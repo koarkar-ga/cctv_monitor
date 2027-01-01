@@ -26,6 +26,7 @@ class _SettingsPageState extends State<SettingsPage> {
   late ConnectionMode _mode = widget.state.settings.mode;
   late String _streamType = widget.state.settings.streamType;
   late bool _notificationsEnabled = widget.state.settings.notificationsEnabled;
+  late String _androidLayout = widget.state.settings.androidLayoutMode;
 
   // Hik-Partner Pro
   late final _hppAppKey = TextEditingController(text: widget.state.settings.hppAppKey);
@@ -242,6 +243,28 @@ class _SettingsPageState extends State<SettingsPage> {
           },
         ),
         const SizedBox(height: 8),
+        Wrap(
+          spacing: 12,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            const Text('Display Mode (Android / Layout):'),
+            SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: 'auto', label: Text('Auto')),
+                ButtonSegment(value: 'mobile', icon: Icon(Icons.smartphone, size: 16), label: Text('Mobile Mode')),
+                ButtonSegment(value: 'tablet', icon: Icon(Icons.tablet_mac, size: 16), label: Text('Tablet Mode')),
+              ],
+              selected: {_androidLayout},
+              onSelectionChanged: (v) async {
+                setState(() => _androidLayout = v.first);
+                s.androidLayoutMode = v.first;
+                await s.save();
+              },
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
         const Divider(),
         const SizedBox(height: 8),
         const Text(
@@ -280,6 +303,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 s.password = _pass.text;
                 s.streamType = _streamType;
                 s.notificationsEnabled = _notificationsEnabled;
+                s.androidLayoutMode = _androidLayout;
                 s.updateManifestUrl = _updateUrl.text.trim();
                 s.autoCheckUpdates = _autoUpdate;
                 await widget.state.applySettings();

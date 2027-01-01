@@ -86,7 +86,7 @@ class _HomeShellState extends State<HomeShell> {
   Widget build(BuildContext context) {
     final s = widget.state;
     return ListenableBuilder(
-      listenable: s.auth,
+      listenable: Listenable.merge([s.auth, s.settings]),
       builder: (_, _) {
         if (!s.auth.isLoggedIn) {
           return LoginPage(state: s);
@@ -94,6 +94,9 @@ class _HomeShellState extends State<HomeShell> {
         final user = s.auth.currentUser!;
         final isAdmin = user.isAdmin;
         final canPlayback = isAdmin || user.canPlayback;
+        final layoutPref = s.settings.androidLayoutMode;
+        final isMobileLayout = layoutPref == 'mobile' ||
+            (layoutPref == 'auto' && MediaQuery.sizeOf(context).width < 700);
 
         final destinations = <NavigationRailDestination>[
           const NavigationRailDestination(
@@ -151,10 +154,11 @@ class _HomeShellState extends State<HomeShell> {
 
         final safeIndex = _index >= pages.length ? 0 : _index;
 
-        return Scaffold(
-          body: Stack(
-            children: [
-              Row(
+        final bodyContent = isMobileLayout
+            ? SafeArea(
+                child: IndexedStack(index: safeIndex, children: pages),
+              )
+            : Row(
                 children: [
                   ListenableBuilder(
                     listenable: s.alerts,
@@ -212,7 +216,32 @@ class _HomeShellState extends State<HomeShell> {
                     ),
                   ),
                 ],
-              ),
+              );
+
+        return Scaffold(
+          bottomNavigationBar: isMobileLayout
+              ? ListenableBuilder(
+                  listenable: s.alerts,
+                  builder: (_, _) => NavigationBar(
+                    selectedIndex: safeIndex,
+                    onDestinationSelected: (i) {
+                      s.hpNetSdk.hideAllSlots();
+                      setState(() => _index = i);
+                    },
+                    destinations: [
+                      for (final d in destinations)
+                        NavigationDestination(
+                          icon: d.icon,
+                          selectedIcon: d.selectedIcon,
+                          label: (d.label as Text).data ?? '',
+                        ),
+                    ],
+                  ),
+                )
+              : null,
+          body: Stack(
+            children: [
+              bodyContent,
               if (_toastEvent != null)
                 Positioned(
                   top: 14,

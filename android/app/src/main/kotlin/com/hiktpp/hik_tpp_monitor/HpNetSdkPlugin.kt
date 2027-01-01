@@ -2,7 +2,9 @@ package com.hiktpp.hik_tpp_monitor
 
 import android.app.Application
 import android.content.Context
+import android.graphics.RectF
 import android.net.TrafficStats
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
@@ -17,6 +19,8 @@ import hik.common.os.hpnetsdk.error.HPNetError
 import hik.common.os.hpnetsdk.player.HPNetPlaybackPlayer
 import hik.common.os.hpnetsdk.player.HPNetPreviewPlayer
 import hik.common.os.hpnetsdk.player.IPlayer
+import hik.common.os.hpnetsdk.player.download.DownloadFileManager
+import hik.common.os.hpnetsdk.player.download.DownloadFileResultCallback
 import hik.common.os.hpnetsdk.player.param.HPNetPlayerParam
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
@@ -368,6 +372,60 @@ class HpNetSdkBridge(
                     ?: playbackPlayers[slotId]?.capturePicture(path)
                     ?: false
                 result.success(if (ok) path else null)
+            }
+
+            "zoomPlayback" -> {
+                val slotId = call.argument<Int>("slotId") ?: 100
+                val factor = (call.argument<Number>("factor") ?: 1).toFloat()
+                val player: IPlayer? = playbackPlayers[slotId] ?: previewPlayers[slotId]
+                val ok = if (player == null) {
+                    false
+                } else if (factor <= 1.0f) {
+                    player.closeElectricZoom()
+                } else {
+                    val half = 0.5f / factor
+                    player.electricZoom(
+                        RectF(0f, 0f, 1f, 1f),
+                        RectF(0.5f - half, 0.5f - half, 0.5f + half, 0.5f + half),
+                    )
+                }
+                result.success(ok)
+            }
+
+            "downloadClip" -> {
+                val serial = call.argument<String>("deviceSerial") ?: ""
+                val ch = call.argument<Int>("channelNo") ?: 1
+                val startMs = (call.argument<Number>("startMs") ?: 0L).toLong()
+                val endMs = (call.argument<Number>("endMs") ?: 0L).toLong()
+                val safeKey = call.argument<String>("safeKey") ?: ""
+                val baseDir = application.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+                    ?: application.cacheDir
+                val outDir = File(baseDir, "hik_clips").apply { mkdirs() }
+                val filePath = File(outDir, "clip_${serial}_ch${ch}_${System.currentTimeMillis()}.mp4").absolutePath
+                val startCal = Calendar.getInstance().apply { timeInMillis = startMs }
+                val endCal = Calendar.getInstance().apply { timeInMillis = endMs }
+                DownloadFileManager.startDownloadFile(
+                    serial,
+                    ch,
+                    safeKey,
+                    startCal,
+                    endCal,
+                    filePath,
+                    object : DownloadFileResultCallback {
+                        override fun onSuccess(downloadFilePath: String) {
+                            mainHandler.post { result.success(downloadFilePath) }
+                        }
+
+                        override fun onError(errorCode: String) {
+                            mainHandler.post { result.error("DOWNLOAD_FAILED", "Error code: $errorCode", null) }
+                        }
+                    },
+                )
+            }
+
+            "stopDownload" -> {
+                try { DownloadFileManager.stopDownloadFile() } catch (_: Exception) {}
+                result.success(true)
             }
 
             "stopAll" -> {
